@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" role="img" aria-labelledby="title">
+  <title id="title">AC Telemetry Recorder</title>
+  <rect x="3" y="3" width="102" height="102" rx="22" fill="#142A4E"/>
+  <circle cx="54" cy="54" r="32.25" fill="none" stroke="#FFFFFF" stroke-width="7.5"/>
+  <circle cx="54" cy="54" r="18.25" fill="#F6CA33"/>
+</svg>
