@@ -20,6 +20,8 @@ from michigan_position import PROFILE_ACK, RELAY_PORT, TRACK_ID, load_installed_
 from prepare_integration import digest
 
 END_TOLERANCE_M = 20
+EXPORT_POLL_INTERVAL_S = 0.25
+EXPORT_FLUSH_INTERVALS = 12
 MAP_NAMES = ('acpmf_static', 'acpmf_graphics', 'acpmf_physics')
 
 
@@ -327,6 +329,19 @@ def stop_relay(relay):
         relay.wait(timeout=5)
 
 
+def finish_session(relay, exports):
+    relay.close()
+    if not relay.confirmed:
+        return
+    # Keep the previous profile and file baseline while Telemetry Tool finishes writing.
+    for _ in range(EXPORT_FLUSH_INTERVALS):
+        for result in exports.poll():
+            status(result)
+        time.sleep(EXPORT_POLL_INTERVAL_S)
+    for result in exports.poll():
+        status(result)
+
+
 def record(profile, seconds):
     destination = Path(profile['recordings_dir'])
     latest = latest_saved_run(destination)
@@ -407,6 +422,7 @@ class RelayFeed:
                 if source == ('127.0.0.1', RELAY_PORT):
                     if packet.startswith(PROFILE_ACK):
                         if packet != self.expected:
+                            self.confirmed = False
                             raise ValueError('The plugin loaded a different course profile. Restart Practice.')
                         self.confirmed = True
                     continue
@@ -466,12 +482,13 @@ def capture(process, tool, prepared, paths, destination, seconds, interrupted):
                           or frame[2] in (0, 1) or frame[3] != 0
                           or previous and frame[2] == 2 and any(
                               now_id < old_id for now_id, old_id in zip(frame[4:], previous))):
-                relay.close()
-                relay = None
+                previous_relay, relay = relay, None
+                finish_session(previous_relay, exports)
                 exports = None
                 observer.reset()
                 ready = False
-                waiting_since = now
+                waiting_since = time.monotonic()
+                last_scan = 0
                 last_message = None
             if relay and relay.process.poll() is not None:
                 return 'The telemetry relay stopped. Start Recording will try to reconnect.'
@@ -518,11 +535,4 @@ def capture(process, tool, prepared, paths, destination, seconds, interrupted):
                 time.sleep(0.25)
     finally:
         if relay:
-            relay.close()
-        if interrupted() and relay and relay.confirmed and exports:
-            # Give completed CSVs a stability check before recording is paused.
-            for result in exports.poll():
-                status(result)
-            time.sleep(0.25)
-            for result in exports.poll():
-                status(result)
+            finish_session(relay, exports)

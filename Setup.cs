@@ -186,7 +186,7 @@ internal static class Program
         link.IconLocation = installed + ",0";
         link.Arguments = "--record";
         link.WorkingDirectory = Home;
-        link.Description = "Open Telemetry Tool and wait for Michigan 18 (Complete) Practice.";
+        link.Description = "Open Telemetry Tool and wait for Michigan 18 Practice.";
         link.Save();
         DeleteOwnedShortcut(shell, DesktopLink("Record Michigan Runs"));
     }
@@ -366,7 +366,7 @@ internal sealed class SetupWindow : Form
         if (state == "legacy" && MessageBox.Show(this,
             "Setup found an older Michigan telemetry patch. It changes how your position and distance " +
             "along the course are reported in Assetto Corsa.\r\n\r\n" +
-            "Click OK to back up the old patch and install the telemetry patch for the Michigan 18 (Complete) track.\r\n\r\n" +
+            "Click OK to back up the old patch and install the telemetry patch for Michigan 18.\r\n\r\n" +
             "To restore the old patch later, reopen this installer and choose Undo Setup.", "Update Michigan Telemetry",
             MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
         {
@@ -464,7 +464,7 @@ internal sealed class RecordingWindow : Form
         ClientSize = new Size(655, 392);
         MinimumSize = new Size(550, 400);
         Font = new Font("Segoe UI", 10);
-        Controls.Add(new Label { Text = "Michigan 18 (Complete) • Practice", AutoSize = true,
+        Controls.Add(new Label { Text = "Michigan 18 • Practice", AutoSize = true,
                                  Font = new Font("Segoe UI", 16, FontStyle.Bold), Location = new Point(20, 17) });
         status.Font = new Font("Segoe UI", 12, FontStyle.Bold);
         status.SetBounds(23, 58, 609, 27);
@@ -472,7 +472,11 @@ internal sealed class RecordingWindow : Form
         status.AccessibleName = "Recorder status";
         status.Text = currentStatus;
         Controls.Add(status);
-        savedNotice.Tick += (sender, args) => UpdateStatus(currentStatus);
+        savedNotice.Tick += (sender, args) =>
+        {
+            savedNotice.Stop();
+            status.Text = currentStatus;
+        };
 
         log.Multiline = log.ReadOnly = true;
         log.ScrollBars = ScrollBars.Vertical;
@@ -615,8 +619,9 @@ internal sealed class RecordingWindow : Form
 
     private void UpdateStatus(string value)
     {
-        savedNotice.Stop();
-        status.Text = currentStatus = value;
+        currentStatus = value;
+        if (!savedNotice.Enabled)
+            status.Text = value;
     }
 
     private void ShowSavedRun(string json, bool justSaved)
@@ -631,7 +636,7 @@ internal sealed class RecordingWindow : Form
         lastRun.Text = string.Format("Last saved run: {0:F3} s   {1:g}", duration, savedAt.ToLocalTime());
         lastFile.Text = lastFilename;
         openLast.Enabled = true;
-        if (justSaved && currentStatus == "Recording")
+        if (justSaved)
         {
             status.Text = "Run saved";
             savedNotice.Stop();
@@ -662,4 +667,3 @@ internal sealed class RecordingWindow : Form
         base.OnFormClosing(args);
     }
 }
-

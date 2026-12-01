@@ -1,6 +1,6 @@
 # AC Telemetry Recorder
 
-Windows setup and recording app for UBCO Motorsports' **Michigan 18 (Complete)** track in Assetto Corsa. The installer checks the installed components, applies the Michigan course-distance correction and creates a desktop shortcut. The recorder saves complete Practice runs as Telemetry Tool CSVs with companion JSON metadata.
+Windows setup and recording app for UBCO Motorsports' **Michigan 18** track in Assetto Corsa. The installer checks the installed components, applies the Michigan course-distance correction and creates a desktop shortcut. The recorder saves complete Practice runs as Telemetry Tool CSVs with companion JSON metadata.
 
 ## Build the installer
 
@@ -11,12 +11,12 @@ $pythonRoot = python -c "import sys; print(sys.base_prefix)"
 .\build.ps1 -PythonRoot $pythonRoot -Output ".\dist\Set-Up ACTelemetryRecorder.exe"
 ```
 
-The build bundles an isolated Python runtime and prints the installer SHA-256. The installer uses the included icon. Install Assetto Corsa, Content Manager, Michigan 18 (Complete), Telemetry Tool 15.09 rev. 3474 with its bundled Java and AC relay 1.07, and the Telemetry Tool AC Python plugin 1.3 separately.
+The build bundles an isolated Python runtime and prints the installer SHA-256. The installer uses the included icon. Install Assetto Corsa, Content Manager, Michigan 18, Telemetry Tool 15.09 rev. 3474 with its bundled Java and AC relay 1.07, and the Telemetry Tool AC Python plugin 1.3 separately.
 
 ## Set up and record
 
 1. Close Assetto Corsa, Telemetry Tool and any AC telemetry relays. Open the installer, confirm the game, Telemetry Tool and recordings folders, and click **Set Up**.
-2. Choose **Start Recorder** on the confirmation screen or use the **AC Telemetry Recorder** desktop shortcut. Open Michigan 18 (Complete) in **Practice** through Content Manager.
+2. Choose **Start Recorder** on the confirmation screen or use the **AC Telemetry Recorder** desktop shortcut. Open Michigan 18 in **Practice** through Content Manager.
 3. Wait for **Recording** with the track release and course version, drive through both timing gates and wait for **Run saved**. Use **Open Recordings Folder** to find the CSV and its metadata. The default folder is **Michigan Telemetry Recordings** in Windows Documents.
 4. **Stop Recording** leaves the recorder open. Choose **Start Recording** to arm it again. To restore the previous plugin and Telemetry Tool settings, close all three apps, reopen the installer and choose **Undo Setup**. Existing exports are retained.
 
