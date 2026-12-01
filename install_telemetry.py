@@ -141,7 +141,7 @@ def check_install(game, tool):
         raise ValueError('Select the Windows Telemetry Tool package that includes Java.')
     track = game / 'content/tracks' / TRACK_ID
     if not track.is_dir():
-        raise ValueError('Install Michigan 18 (Complete) in Content Manager, then return here.')
+        raise ValueError('Install Michigan 18 in Content Manager, then return here.')
     validate_track(track, json.loads((ROOT / 'course_definition.json').read_bytes()))
     plugin = game / 'apps/python/Telemetry_Tool_plugin'
     if not (plugin / 'Telemetry_Tool_plugin.py').is_file():
@@ -235,4 +235,3 @@ if __name__ == '__main__':
     except (OSError, ValueError, KeyError, configparser.Error, ElementTree.ParseError) as error:
         print(str(error), file=sys.stderr)
         raise SystemExit(1)
-

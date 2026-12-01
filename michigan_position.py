@@ -2,12 +2,94 @@ import hashlib
 import json
 import math
 import os
+import re
 import socket
 import struct
 
 
-AI_SHA256 = '1a23753c06ac8917caa12130e27ca14498258817093ba849199a25ff5ee863a9'
 RELAY_PORT = 19995
+PROFILE_ACK = b'MI18_PROFILE:'
+TRACK_ID = 'michigan18_complete'
+
+
+def unique_fields(pairs):
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError('Duplicate course profile field: ' + key)
+        fields[key] = value
+    return fields
+
+
+def file_hash(filename):
+    check = hashlib.sha256()
+    with open(filename, 'rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            check.update(block)
+    return check.hexdigest()
+
+
+def asset_path(folder, relative):
+    if not isinstance(relative, str) or any(
+            not re.match(r'^[A-Za-z0-9_-][A-Za-z0-9_. -]*\Z', part)
+            or part.endswith(('.', ' ')) for part in relative.split('/')):
+        raise ValueError('Use a track-relative timing asset path with / separators')
+    return os.path.join(folder, *relative.split('/'))
+
+
+def load_installed_course(tracks, track_id, layout_id, legacy):
+    """Resolve and validate a profile using AC IDs. This also runs in AC's Python 3.3."""
+    if not re.match(r'^[A-Za-z0-9_-]+\Z', track_id) or (
+            layout_id and not re.match(r'^[A-Za-z0-9_-]+\Z', layout_id)):
+        raise ValueError('Invalid Assetto Corsa track or layout ID')
+    folder = os.path.join(tracks, track_id)
+    telemetry = os.path.join(folder, 'telemetry')
+    if layout_id:
+        candidates = [os.path.join(telemetry, layout_id, 'course_profile.json'),
+                      os.path.join(folder, layout_id, 'telemetry', 'course_profile.json')]
+    else:
+        candidates = [os.path.join(telemetry, 'course_profile.json')]
+    found = [path for path in candidates if os.path.lexists(path)]
+    if len(found) > 1:
+        raise ValueError('Multiple course profiles match this layout. Keep one course_profile.json.')
+    if found:
+        with open(found[0], encoding='utf-8-sig') as stream:
+            profile = json.load(stream, object_pairs_hook=unique_fields)
+    elif (track_id, layout_id) == (TRACK_ID, ''):
+        profile = dict(legacy, schema_version=1, track_id=TRACK_ID, layout_id='',
+                       track_release_version='0.1', course_version='1',
+                       ai_path='ai/fast_lane.ai',
+                       timing_file_sha256={'ai/fast_lane.ai': legacy['ai_sha256'],
+                                           TRACK_ID + '.kn5': legacy['model_sha256']})
+    else:
+        raise ValueError('No course profile for this track layout. Install its course_profile.json.')
+    if (not isinstance(profile, dict) or type(profile.get('schema_version')) is not int
+            or profile['schema_version'] != 1
+            or (profile.get('track_id'), profile.get('layout_id')) != (track_id, layout_id)):
+        raise ValueError('Expected a schema 1 course profile matching the active track and layout IDs')
+    for field in ('course_version', 'distance_basis', 'gate_source'):
+        if not isinstance(profile.get(field), str) or not profile[field].strip():
+            raise ValueError('Provide ' + field + ' in course_profile.json')
+    release = profile.get('track_release_version')
+    if not isinstance(release, str) or not re.match(r'^[0-9]+\.[0-9]+(?:\.[0-9]+)?\Z', release):
+        raise ValueError('Set track_release_version to a version such as 0.2')
+    ai = profile.get('ai_path')
+    ai_file = asset_path(folder, ai)
+    hashes = profile.get('timing_file_sha256')
+    if (not ai.endswith('/fast_lane.ai') or not isinstance(hashes, dict) or ai not in hashes
+            or not any(path.lower().endswith('.kn5') for path in hashes)):
+        raise ValueError('Pin the fast_lane.ai and timing model hashes in course_profile.json')
+    seen = set()
+    for relative, expected in hashes.items():
+        path = asset_path(folder, relative)
+        if relative.lower() in seen:
+            raise ValueError('Duplicate timing asset path: ' + relative)
+        seen.add(relative.lower())
+        if not isinstance(expected, str) or not re.match(r'^[0-9a-f]{64}\Z', expected):
+            raise ValueError('Invalid SHA-256 for ' + relative)
+        if relative != ai and file_hash(path) != expected:
+            raise ValueError('Timing file differs from course_profile.json. Restore ' + relative)
+    return Course(ai_file, dict(profile, ai_sha256=hashes[ai]))
 
 
 def cross(a, b):
@@ -18,18 +100,25 @@ class Course:
     def __init__(self, filename, config):
         with open(filename, 'rb') as stream:
             raw = stream.read()
-        if hashlib.sha256(raw).hexdigest() != AI_SHA256:
-            raise ValueError('Install the supported Rayan fast_lane.ai before using this patch')
+        if hashlib.sha256(raw).hexdigest() != config['ai_sha256']:
+            raise ValueError('Timing file differs from the course profile. Restore fast_lane.ai.')
+        if len(raw) < 16:
+            raise ValueError('Incomplete fast_lane.ai header')
         version, count, lap_time, samples = struct.unpack_from('<4i', raw)
-        if version != 7 or count != 765:
+        if version != 7 or count < 2 or len(raw) < 16 + 20 * count:
             raise ValueError('Unsupported Michigan AI reference')
         points = [struct.unpack_from('<3f', raw, 16 + i * 20) for i in range(count)]
         if not all(math.isfinite(v) for p in points for v in p):
             raise ValueError('Non-finite Michigan reference')
         self.track_id = config['track_id']
-        self.length = float(config['reported_length_m'])
-        if not math.isfinite(self.length) or self.length <= 0:
+        self.layout_id = config['layout_id']
+        self.release = config['track_release_version']
+        self.version = config['course_version']
+        self.length = config['reported_length_m']
+        if type(self.length) not in (int, float) or not math.isfinite(self.length) or self.length <= 0:
             raise ValueError('Invalid reported course length')
+        token = json.dumps(config, sort_keys=True, separators=(',', ':'), ensure_ascii=True)
+        self.token = hashlib.sha256(token.encode('ascii')).hexdigest().encode('ascii')
         self.points = points
         self.segments = []
         self.raw_length = 0.0
@@ -48,6 +137,11 @@ class Course:
         self.scored_geometry_length = self.finish - self.start
 
     def gate_station(self, gate):
+        if (not isinstance(gate, list) or len(gate) != 2
+                or any(not isinstance(point, list) or len(point) != 2
+                       or any(type(v) not in (int, float) or not math.isfinite(v) for v in point)
+                       for point in gate) or gate[0] == gate[1]):
+            raise ValueError('Each course timing gate needs two distinct, finite X/Z endpoints')
         left, right = gate
         direction = (right[0] - left[0], right[1] - left[1])
         hits = []
@@ -81,11 +175,13 @@ class Course:
 
 
 class Relay:
-    def __init__(self, course, target):
-        self.course = course
+    def __init__(self, config, target, logger):
+        self.config = config
+        self.course = None
         self.target = target
+        self.logger = logger
         self.enabled = False
-        self.static_seen = False
+        self.session = None
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             self.socket.bind(('127.0.0.1', RELAY_PORT))
@@ -94,30 +190,40 @@ class Relay:
             self.socket.close()
             raise
 
-    def transform(self, packet):
+    def transform(self, packet, source):
         if len(packet) in (684, 685):
             offset = len(packet) - 684
             if offset and packet[0] not in (3, 7):
                 return packet
             track = packet[offset + 134:offset + 200].decode('utf-16-le').split('\0')[0]
             layout = packet[offset + 524:offset + 590].decode('utf-16-le').split('\0')[0]
-            self.enabled = track == self.course.track_id and not layout
-            self.static_seen = True
-            if self.enabled:
-                packet = bytearray(packet)
-                struct.pack_into('<f', packet, offset + 520, self.course.length)
-                packet = bytes(packet)
+            session = (source, track, layout)
+            if session != self.session:
+                self.session = session
+                self.course = None
+                try:
+                    self.course = load_installed_course(self.config['tracks'], track, layout,
+                                                        self.config['legacy'])
+                except (OSError, ValueError, KeyError, TypeError, OverflowError) as error:
+                    self.logger('Michigan course profile rejected: ' + str(error))
+            self.enabled = self.course is not None
+            if not self.enabled:
+                return None
+            packet = bytearray(packet)
+            struct.pack_into('<f', packet, offset + 520, self.course.length)
+            packet = bytes(packet)
         elif len(packet) in (296, 297):
             offset = len(packet) - 296
             if offset and packet[0] not in (2, 6):
                 return packet
-            if not self.static_seen:
+            if not self.enabled or source != self.session[0]:
                 return None
-            if self.enabled:
-                xyz = struct.unpack_from('<3f', packet, offset + 252)
-                packet = bytearray(packet)
-                struct.pack_into('<f', packet, offset + 248, self.course.normalized(*xyz))
-                packet = bytes(packet)
+            xyz = struct.unpack_from('<3f', packet, offset + 252)
+            if not all(math.isfinite(value) for value in xyz):
+                return None
+            packet = bytearray(packet)
+            struct.pack_into('<f', packet, offset + 248, self.course.normalized(*xyz))
+            packet = bytes(packet)
         return packet
 
     def update(self):
@@ -128,10 +234,13 @@ class Relay:
                 break
             except ConnectionResetError:
                 continue
-            packet = self.transform(packet)
+            static = len(packet) == 684 or (len(packet) == 685 and packet[0] in (3, 7))
+            packet = self.transform(packet, source)
             if packet is not None:
                 try:
                     self.socket.sendto(packet, self.target)
+                    if static:
+                        self.socket.sendto(PROFILE_ACK + self.course.token, source)
                 except ConnectionResetError:
                     continue
 
@@ -139,7 +248,7 @@ class Relay:
         self.socket.close()
 
 
-def load_course():
+def load_config():
     with open(os.path.join(os.path.dirname(__file__), 'michigan_course.json')) as stream:
         config = json.load(stream)
-    return Course(config['ai_file'], config)
+    return config
