@@ -186,7 +186,7 @@ internal static class Program
         link.IconLocation = installed + ",0";
         link.Arguments = "--record";
         link.WorkingDirectory = Home;
-        link.Description = "Open Telemetry Tool and wait for Michigan 18 (Complete) Practice.";
+        link.Description = "Open Telemetry Tool and wait for Michigan 18 Practice.";
         link.Save();
         DeleteOwnedShortcut(shell, DesktopLink("Record Michigan Runs"));
     }
@@ -366,7 +366,7 @@ internal sealed class SetupWindow : Form
         if (state == "legacy" && MessageBox.Show(this,
             "Setup found an older Michigan telemetry patch. It changes how your position and distance " +
             "along the course are reported in Assetto Corsa.\r\n\r\n" +
-            "Click OK to back up the old patch and install the telemetry patch for the Michigan 18 (Complete) track.\r\n\r\n" +
+            "Click OK to back up the old patch and install the telemetry patch for the Michigan 18 track.\r\n\r\n" +
             "To restore the old patch later, reopen this installer and choose Undo Setup.", "Update Michigan Telemetry",
             MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
         {
@@ -464,7 +464,7 @@ internal sealed class RecordingWindow : Form
         ClientSize = new Size(655, 392);
         MinimumSize = new Size(550, 400);
         Font = new Font("Segoe UI", 10);
-        Controls.Add(new Label { Text = "Michigan 18 (Complete) • Practice", AutoSize = true,
+        Controls.Add(new Label { Text = "Michigan 18 • Practice", AutoSize = true,
                                  Font = new Font("Segoe UI", 16, FontStyle.Bold), Location = new Point(20, 17) });
         status.Font = new Font("Segoe UI", 12, FontStyle.Bold);
         status.SetBounds(23, 58, 609, 27);

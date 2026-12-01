@@ -1,6 +1,6 @@
 {
   "reported_length_m": 1137.918,
-  "distance_basis": "User-selected nominal distance retained from the earlier provisional centreline; Rayan gate-to-gate progress is mapped onto this distance. Not a surveyed or geometric Rayan path length.",
+  "distance_basis": "Nominal distance retained from the earlier provisional centreline. Gate-to-gate progress along fast_lane.ai is mapped onto this distance.",
   "ai_sha256": "1a23753c06ac8917caa12130e27ca14498258817093ba849199a25ff5ee863a9",
   "model_sha256": "7e5b1d0460c99797b1992d6643a0c36f45bb726b5999de165163038d837fec65",
   "start_gate_xz": [[-86.64540100097656, 160.41400146484375], [-73.42848205566406, 163.68434143066406]],

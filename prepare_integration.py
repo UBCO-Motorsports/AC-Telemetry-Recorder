@@ -58,18 +58,18 @@ def digest(path):
 
 def validate_track(track, definition):
     if track.name != TRACK_ID:
-        raise ValueError('Select the installed Michigan 18 (Complete) track folder (michigan18_complete)')
+        raise ValueError('Select the installed Michigan 18 track folder (michigan18_complete)')
     ai = track / 'ai/fast_lane.ai'
     if not ai.is_file() or digest(ai) != definition['ai_sha256']:
-        raise ValueError('Restore ai/fast_lane.ai from the Michigan 18 (Complete) ZIP')
+        raise ValueError('Restore ai/fast_lane.ai from a supported Michigan 18 track ZIP')
     model = track / (TRACK_ID + '.kn5')
     if digest(model) != definition['model_sha256']:
-        raise ValueError('Michigan 18 (Complete) model differs from the release')
+        raise ValueError('Michigan 18 model differs from the release')
     if digest(track / 'cone_colliders_static.kn5') != '2824977b337de8f57914f6bda4d818813f4b22fad25917f5898f3e69c5d1257d':
         raise ValueError('Static-cone collider differs from the supported base')
     model_text = (track / 'models.ini').read_text(encoding='utf-8-sig')
     if 'FILE=' + model.name not in model_text or 'FILE=cone_colliders_static.kn5' not in model_text:
-        raise ValueError('Unsupported Michigan 18 (Complete) models.ini')
+        raise ValueError('Unsupported Michigan 18 models.ini')
     config = dict(definition, ai_file=str(ai), track_id=TRACK_ID)
     return config, Course(ai, config)
 
