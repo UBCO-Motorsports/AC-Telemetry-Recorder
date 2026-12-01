@@ -17,10 +17,20 @@ The build bundles an isolated Python runtime and prints the installer SHA-256. T
 
 1. Close Assetto Corsa, Telemetry Tool and any AC telemetry relays. Open the installer, confirm the game, Telemetry Tool and recordings folders, and click **Set Up**.
 2. Choose **Start Recorder** on the confirmation screen or use the **AC Telemetry Recorder** desktop shortcut. Open Michigan 18 (Complete) in **Practice** through Content Manager.
-3. Wait for **Recording**, drive through both timing gates and wait for **Run saved**. Use **Open Recordings Folder** to find the CSV and its metadata. The default folder is **Michigan Telemetry Recordings** in Windows Documents.
+3. Wait for **Recording** with the track release and course version, drive through both timing gates and wait for **Run saved**. Use **Open Recordings Folder** to find the CSV and its metadata. The default folder is **Michigan Telemetry Recordings** in Windows Documents.
 4. **Stop Recording** leaves the recorder open. Choose **Start Recording** to arm it again. To restore the previous plugin and Telemetry Tool settings, close all three apps, reopen the installer and choose **Undo Setup**. Existing exports are retained.
 
 The recordings folder is stored in the `recordings_dir` field of `%LOCALAPPDATA%\UBCO Motorsports\Michigan Telemetry\settings.json` (schema version 1).
+
+## Course profiles and saved runs
+
+When updating an existing recorder installation, use **Undo Setup**, then run **Set Up** with the new installer. Saved recordings stay in place. Subsequent track releases can supply updated settings without another recorder setup. Start a fresh Practice session after installing a track update.
+
+The recorder and plugin select a profile using Assetto Corsa's track and layout IDs. For the default layout, put the profile at `telemetry/course_profile.json` inside the track folder. For a named layout, use `telemetry/<layout_id>/course_profile.json` or `<layout_id>/telemetry/course_profile.json` within that folder. Keep one profile per layout. All asset paths in a profile are relative to the track folder.
+
+Recording starts after both components validate the same profile. Restore missing or modified timing files from the matching track ZIP, then restart Practice. An older default Michigan 18 install can use the bundled 1,137.918 m scale if its AI line and timing model match the bundled hashes.
+
+New run JSON files include the track ID, layout ID, track release version, course version, and configured distance in metres. Existing exports keep their original metadata. Michigan recordings with no course version that use 1,137.918 m belong to the legacy scale associated with course version `1`. Compare runs using matching track, layout and course versions, and confirm their distance scales agree.
 
 ## Source layout
 
@@ -28,6 +38,6 @@ The recordings folder is stored in the `recordings_dir` field of `%LOCALAPPDATA%
 - `build.ps1` and `build_payload.py` build the standalone installer.
 - `install_telemetry.py`, `prepare_integration.py` and `deploy_integration.py` validate the prerequisites and handle setup and rollback.
 - `record_michigan.py` manages the recording session and run exports.
-- `michigan_position.py` and `course_definition.json` map position to the supported course's nominal 1,137.918 m distance.
+- `michigan_position.py` validates installed course profiles and maps positions along the timed course. `course_definition.json` defines the bundled legacy fallback.
 
 The initial migration is based on the Task 5 Windows test candidate. A fresh end-to-end driving check and second-member setup remain pending. See the [implementation report and driver guide](https://docs.google.com/document/d/1D0Wqsuaz1VQBe-UBB2M4pBtAMPWemrn1rwLbKtWv-0o/edit?tab=t.q575js1o8qf) for validation details.

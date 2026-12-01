@@ -6,7 +6,8 @@ from pathlib import Path
 import re
 import tempfile
 
-from prepare_integration import PLUGIN_SHA256, PATCHED_PLUGIN_SHA256, digest, validate_track
+from prepare_integration import (PLUGIN_SHA256, PATCHED_PLUGIN_SHA256, PROFILE_PLUGIN_SHA256,
+                                 digest, validate_track)
 
 OLD_HELPERS = {
     'b36d8f9f0c83a849f5cb228952383b4664a367ea66c071d219a584841561f9ff',
@@ -14,6 +15,7 @@ OLD_HELPERS = {
     'fb03c0ecffebe3427eb215189fd63bafc9c45ad2631e07871a2d4e3a024a2477',
 }
 LEGACY_ROUTE = '08aa48b11c9d1281cb7a257a9f009a26d9d5d6b5007f4160a26f43fa1843f122'
+PRIOR_COURSE_HELPER = '03a48899d83a295234b722a7f0fd0e7cc78c1d4cedaad0bcd01146caede41712'
 TOOL_SETTINGS = {'in_port': '9995', 'in_protocol': 'UDP', 'shmem_wait_time': '0',
                  'ac_plugin_data_port': '10101', 'writeLapsToFile': 'true',
                  'save_partial_laps': 'false'}
@@ -63,8 +65,11 @@ def classify(plugin):
         if (digest(helper) in OLD_HELPERS and not course.exists()
                 and route.is_file() and digest(route) == LEGACY_ROUTE):
             return 'legacy'
-        if digest(helper) == digest(Path(__file__).with_name('michigan_position.py')) and course.is_file():
-            return 'complete'
+        if digest(helper) == PRIOR_COURSE_HELPER and course.is_file():
+            return 'legacy'
+    if (main == PROFILE_PLUGIN_SHA256 and helper.is_file() and course.is_file()
+            and digest(helper) == digest(Path(__file__).with_name('michigan_position.py'))):
+        return 'complete'
     raise ValueError('An unrecognized telemetry correction is installed. Restore it using its original '
                      'rollback or reinstall the supported vendor plugin after backing up your files.')
 
@@ -77,7 +82,7 @@ def deploy(prepared):
     paths = json.loads((prepared / 'integration_paths.json').read_text())
     plugin, track, data = (Path(paths[key]) for key in ('plugin', 'track', 'data'))
     validate_track(track, paths['definition'])
-    classify(plugin)
+    state = classify(plugin)
     source = prepared / 'Telemetry_Tool_plugin'
     changes = []
     for name, key in [('Telemetry_Tool_plugin.py', 'patched_plugin_sha256'),
@@ -89,12 +94,11 @@ def deploy(prepared):
         original = prepared / 'original_plugin' / name
         if original.exists() != dst.exists() or (dst.exists() and digest(original) != digest(dst)):
             raise ValueError('Installed file changed after preparation: ' + name)
-        if name == 'michigan_course.json' and dst.exists() and digest(dst) != digest(src):
-            # The same release can point at a moved copy of the track.
+        if name == 'michigan_course.json' and dst.exists() and state == 'complete':
             current = json.loads(dst.read_bytes())
             desired = json.loads(src.read_bytes())
-            current.pop('ai_file', None)
-            desired.pop('ai_file', None)
+            current.pop('tracks', None)
+            desired.pop('tracks', None)
             if current != desired:
                 raise ValueError('A different Michigan course configuration is installed. Roll it back first.')
         changes.append((dst, src.read_bytes()))
@@ -163,4 +167,3 @@ def rollback(prepared):
         else:
             atomic_write(target, payload)
     save_json(log, {'state': 'rolled_back', 'files': transaction['files']})
-
