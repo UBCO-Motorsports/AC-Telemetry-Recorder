@@ -187,12 +187,12 @@ class Session:
         if not frame or not frame[0]:
             self.previous = None
             self.advances = 0
-            return False, 'Waiting for Assetto Corsa. Open Michigan 18 (Complete) in Practice in Content Manager.'
+            return False, 'Waiting for Assetto Corsa. Open Michigan 18 in Practice in Content Manager.'
         track, layout, state, session, graphic_id, physics_id = frame
         if track != self.track_id or layout:
             self.previous = None
             self.advances = 0
-            return False, f'Current track is {track}. Close the session and load Michigan 18 (Complete).'
+            return False, f'Current track is {track}. Close the session and load Michigan 18.'
         if session != 0:
             self.previous = None
             self.advances = 0
@@ -462,7 +462,7 @@ def capture(process, tool, prepared, track_id, exports, seconds, interrupted):
                         return 'A separate relay is already running. Close it before trying again.'
                     relay = RelayFeed(tool, prepared)
                 elif now - waiting_since >= seconds:
-                    return 'Timed out waiting for Michigan 18 (Complete) Practice. ' + message
+                    return 'Timed out waiting for Michigan 18 Practice. ' + message
             live = relay is not None and frame[2] == 2 and relay.live(now)
             if live:
                 label = 'Recording'

@@ -19,7 +19,7 @@ class Course:
         with open(filename, 'rb') as stream:
             raw = stream.read()
         if hashlib.sha256(raw).hexdigest() != AI_SHA256:
-            raise ValueError('Install the supported Rayan fast_lane.ai before using this patch')
+            raise ValueError('Restore ai/fast_lane.ai from a supported Michigan 18 track ZIP before using this patch')
         version, count, lap_time, samples = struct.unpack_from('<4i', raw)
         if version != 7 or count != 765:
             raise ValueError('Unsupported Michigan AI reference')
