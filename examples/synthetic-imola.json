@@ -1,0 +1,35 @@
+{
+  "format": "ac-standalone",
+  "schema_version": 1,
+  "completed": true,
+  "csv": "synthetic-imola.csv",
+  "saved_at_utc": "2026-12-26T00:02:08.800000+00:00",
+  "synthetic": true,
+  "ac_version": "simulated",
+  "shared_memory_version": "fixture",
+  "track_id": "imola",
+  "layout_id": "",
+  "car": "example_ev",
+  "session_id": "11111111111111111111111111111111",
+  "session_type": "Practice",
+  "run_number": 1,
+  "lap_number": 1,
+  "lap_time_s": 128.0,
+  "lap_boundaries_s": [
+    0,
+    128.0
+  ],
+  "boundary_ticks_ns": [
+    800000000,
+    128800000000
+  ],
+  "timing_basis": "AC iLastTime",
+  "course_source": "AC native",
+  "track_release_version": null,
+  "course_version": null,
+  "profile_token": null,
+  "course_length_m": null,
+  "direction": null,
+  "sample_count": 321,
+  "csv_sha256": "4c225a2c217ed407b8744bee2dacf8028b6010c68b748e920c5d488ad9205776"
+}

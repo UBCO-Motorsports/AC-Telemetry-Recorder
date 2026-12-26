@@ -32,7 +32,11 @@ internal static class Program
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
+#if DIRECT_PILOT
+        bool record = true;
+#else
         bool record = args.SequenceEqual(new[] {"--record"});
+#endif
         bool created;
         using (new Mutex(true, @"Local\UBCO-Michigan-Telemetry-" + (record ? "Recording" : "Setup"), out created))
         {
@@ -45,6 +49,10 @@ internal static class Program
             try
             {
                 Extract();
+#if DIRECT_PILOT
+                using (Icon icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath))
+                    Application.Run(new DirectWindow { Icon = icon });
+#else
                 if (record && !File.Exists(Settings))
                     throw new InvalidOperationException("Run the AC Telemetry Recorder installer first.");
                 using (Icon icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath))
@@ -61,6 +69,7 @@ internal static class Program
                     if (setupComplete)
                         Application.Run(new SetupCompleteWindow { Icon = icon });
                 }
+#endif
             }
             catch (Exception error)
             {
@@ -119,11 +128,18 @@ internal static class Program
     internal static Process Backend(Action<string> output, Action<string> errors, params string[] arguments)
     {
         string python = Path.Combine(payloadDirectory, "python", "python.exe");
+#if DIRECT_PILOT
+        string script = Path.Combine(payloadDirectory, "direct_recorder.py");
+#else
         string script = Path.Combine(payloadDirectory, "install_telemetry.py");
+#endif
         var options = new ProcessStartInfo(python, "-I -B -u " + Quote(script) + " " +
                                            string.Join(" ", arguments.Select(Quote)));
         options.UseShellExecute = false;
         options.CreateNoWindow = true;
+#if DIRECT_PILOT
+        options.RedirectStandardInput = true;
+#endif
         options.RedirectStandardOutput = options.RedirectStandardError = true;
         options.StandardOutputEncoding = options.StandardErrorEncoding = Encoding.UTF8;
         options.EnvironmentVariables["MICHIGAN_APP_DIR"] = Home;

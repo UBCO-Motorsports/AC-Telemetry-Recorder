@@ -1,0 +1,163 @@
+import csv
+from dataclasses import replace
+import io
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from direct_capture import Capture, TRACK_ID
+from direct_exports import Live, Outbox, Writer, encode
+from direct_recorder import record
+from make_examples import frames, install_fixture, replay
+
+
+class PilotTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+        self.tracks = self.home / 'content/tracks'
+        self.output = self.home / 'recordings'
+
+    def test_michigan_profile_gates_and_raw_fields(self):
+        install_fixture(self.tracks)
+        drive, = replay(Capture(self.tracks), frames(True))
+        meta, raw = encode(drive, 'test', 0)
+        self.assertEqual(meta['lap_time_s'], 64)
+        self.assertEqual(meta['course_version'], '1')
+        self.assertEqual(meta['track_release_version'], '0.1')
+        rows = list(csv.DictReader(io.StringIO(raw.decode())))
+        self.assertEqual(len(rows), meta['sample_count'])
+        self.assertEqual(float(rows[0]['distance_m']), 0)
+        self.assertEqual(float(rows[-1]['distance_m']), 1137.918)
+        self.assertEqual(float(rows[-1]['x_m']), drive.rows[-1].sample.x)
+        self.assertLess(drive.finish_ns, drive.rows[-1].sample.tick_ns)
+        self.assertEqual(float(rows[0]['throttle_pct']), 100 * float(rows[0]['gas_raw']))
+
+    def test_missing_mismatched_or_damaged_profile(self):
+        first = next(frames(True))
+        with self.assertRaisesRegex(ValueError, 'Install'):
+            Capture(self.tracks).observe(first)
+        path = install_fixture(self.tracks)
+        profile = json.loads(path.read_text())
+        path.write_text(json.dumps(dict(profile, reported_length_m=1124.772)))
+        with self.assertRaisesRegex(ValueError, 'Inconsistent'):
+            Capture(self.tracks).observe(first)
+        path.write_text(json.dumps(profile))
+        (path.parent.parent / 'example.kn5').write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, 'differs'):
+            Capture(self.tracks).observe(first)
+        self.assertIsNone(Capture(self.tracks, correct=False).observe(first))
+
+    def test_both_gates_required_and_forward_only(self):
+        install_fixture(self.tracks)
+        samples = list(frames(True))
+        for attempt in [samples[3:], samples[:-1], [replace(s, z=6) for s in samples],
+                        [replace(s, x=1137.918-s.x) for s in samples]]:
+            self.assertFalse(replay(Capture(self.tracks), attempt))
+        self.assertFalse(replay(Capture(self.tracks, False), samples))
+
+    def test_native_lap_and_duplicate_packets_without_profile(self):
+        for track, corrected in [('imola', True), (TRACK_ID, False)]:
+            capture = Capture(self.tracks, corrected)
+            samples = [replace(s, track=track) for s in frames()]
+            drive, = replay(capture, [s for s in samples for _ in range(2)])
+            self.assertEqual(len(drive.rows), 321)
+            meta, raw = encode(drive, 'test', 0)
+            self.assertEqual((meta['lap_number'], meta['lap_time_s']), (1, 128))
+            self.assertIsNone(meta['course_version'])
+            self.assertIsNone(meta['course_length_m'])
+            self.assertEqual(drive.rows[-1].sample.current_ms, 0)
+            self.assertEqual(drive.rows[-1].elapsed, 128)
+            self.assertIsNone(drive.rows[-1].distance)
+            self.assertTrue(capture.rows)  # Next lap seeded from the crossing.
+
+    def test_partial_reset_paused_teleport_and_wrong_session_never_complete(self):
+        install_fixture(self.tracks)
+        for corrected in (False, True):
+            samples = list(frames(corrected))
+            for fault in [None, dict(state=3), dict(in_pit=1), dict(session=1), dict(car='other'),
+                          dict(x=5000), dict(current_ms=0), dict(graphics_id=1), dict(physics_id=1)]:
+                with self.subTest(corrected=corrected, fault=fault):
+                    broken = samples.copy()
+                    broken[90] = replace(samples[90], **fault) if fault else None
+                    self.assertFalse(replay(Capture(self.tracks), broken))
+            self.assertFalse(replay(Capture(self.tracks), samples[:50] + samples[120:]))
+        samples = list(frames())
+        for change in [dict(laps=0), dict(last_ms=0), dict(last_ms=80000), dict(spline=.5)]:
+            self.assertFalse(replay(Capture(self.tracks), samples[:-1] + [replace(samples[-1], **change)]))
+
+    def test_pending_recovery_and_conflicts(self):
+        drive, = replay(Capture(self.tracks), frames())
+        box = Outbox(self.home, self.output)
+        path = box.stage(drive)
+        original = path.read_bytes()
+        self.output.write_bytes(b'blocked')
+        events = []
+        writer = Writer(box, lambda *entry: events.append(entry))
+        writer.close()
+        self.assertTrue(path.is_file())
+        self.assertEqual({e[0] for e in events}, {'error'})
+        self.output.unlink()
+        restored = Outbox(self.home, self.output)
+        writer = Writer(restored, lambda *entry: events.append(entry))
+        writer.close()
+        self.assertEqual(events[-1][0], 'saved')
+        self.assertFalse(path.exists())
+        csv_path, = self.output.glob('*.csv')
+        self.assertTrue(csv_path.with_suffix('.json').is_file())
+        path.write_bytes(original)  # Process exited after both renames but before cleanup.
+        restored.deliver(path)
+        self.assertEqual(len(list(self.output.glob('*.csv'))), 1)
+        path.write_bytes(original)
+        csv_path.write_bytes(b'other run')
+        with self.assertRaises(FileExistsError):
+            restored.deliver(path)
+        self.assertEqual(csv_path.read_bytes(), b'other run')
+        path.write_bytes(original[:-8])
+        with self.assertRaises(ValueError):
+            restored.deliver(path)
+
+    def test_stop_and_session_restart_while_client_locks_snapshot(self):
+        stop = threading.Event()
+        first = list(frames())
+        samples = iter(first + [None] + first + [None] + first[:60])
+        events = []
+
+        class Reader:
+            def sample(self):
+                try:
+                    return next(samples)
+                except StopIteration:
+                    stop.set()
+                    return first[60]
+
+        with patch.object(stop, 'wait', return_value=False), patch(
+                'direct_exports.os.replace', side_effect=PermissionError('client lock')) as locked:
+            record(self.home, self.home, self.output, True, stop, Reader(), lambda *e: events.append(e))
+        self.assertTrue(locked.called)
+        self.assertEqual(len([e for e in events if e[0] == 'saved']), 2)
+        self.assertTrue(any(e[0] == 'info' for e in events))
+        metadata = [json.loads(path.read_text()) for path in self.output.glob('*.json')]
+        self.assertEqual(len({m['session_id'] for m in metadata}), 2)
+        self.assertEqual(len(list(self.output.glob('*.csv'))), 2)
+
+    def test_live_client_reads_disconnects_and_reopens(self):
+        live = Live(self.home)
+        try:
+            for state in ['ready', 'disconnected', 'recording']:
+                live.update(state)
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline:
+                    if live.path.exists() and json.loads(live.path.read_bytes())['state'] == state:
+                        break
+                    time.sleep(.01)
+                else:
+                    self.fail('No snapshot for ' + state)
+        finally:
+            live.close()
+        self.assertEqual(json.loads(live.path.read_bytes())['state'], 'stopped')

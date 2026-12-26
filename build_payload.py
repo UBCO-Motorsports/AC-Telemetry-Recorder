@@ -14,11 +14,14 @@ def add_file(archive, name, source):
     add_bytes(archive, name, source.read_bytes())
 
 
-def build(python, destination):
+def build(python, destination, direct=False):
     scripts = Path(__file__).parent
     with ZipFile(destination, 'w') as payload:
-        for name in ('course_definition.json', 'deploy_integration.py', 'install_telemetry.py',
-                     'michigan_position.py', 'prepare_integration.py', 'record_michigan.py'):
+        common = ('ac_memory.py', 'michigan_position.py')
+        backend = (('direct_recorder.py', 'direct_capture.py', 'direct_exports.py') if direct else
+                   ('course_definition.json', 'install_telemetry.py', 'record_michigan.py',
+                    'deploy_integration.py', 'prepare_integration.py'))
+        for name in common + backend:
             add_file(payload, name, scripts / name)
         for name in ('python.exe', 'python3.dll', 'python313.dll', 'vcruntime140.dll',
                      'vcruntime140_1.dll', 'LICENSE.txt'):
@@ -41,5 +44,5 @@ def build(python, destination):
 
 
 if __name__ == '__main__':
-    build(Path(sys.argv[1]), Path(sys.argv[2]))
+    build(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:] == ['direct'])
 
