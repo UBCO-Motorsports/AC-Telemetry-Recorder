@@ -39,21 +39,25 @@ def encode(drive, stem, saved_ns, synthetic=False):
         'direction': 'forward' if course else None,
         'sample_count': len(drive.rows)
     }
+    raw = csv_bytes(drive.rows)
+    metadata['csv_sha256'] = hashlib.sha256(raw).hexdigest()
+    return metadata, raw
+
+
+def csv_bytes(rows):
     data = io.StringIO(newline='')
     writer = csv.writer(data, lineterminator='\n')
     writer.writerow(['elapsed_s', 'speed_kmh', 'throttle_pct', 'brake_pct', 'distance_m',
                      'x_m', 'y_m', 'z_m', 'utc_ns', 'tick_ns', 'graphics_id', 'physics_id',
                      'gas_raw', 'brake_raw', 'current_ms', 'last_ms', 'completed_laps',
                      'spline_raw', 'in_pit', 'status', 'session_type'])
-    for row in drive.rows:
+    for row in rows:
         s = row.sample
         writer.writerow([row.elapsed, s.speed, round(s.gas * 100, 6), round(s.brake * 100, 6),
                          row.distance, s.x, s.y, s.z, s.utc_ns, s.tick_ns, s.graphics_id,
                          s.physics_id, s.gas, s.brake, s.current_ms, s.last_ms,
                          s.laps, s.spline, s.in_pit, s.state, s.session])
-    raw = data.getvalue().encode('utf-8')
-    metadata['csv_sha256'] = hashlib.sha256(raw).hexdigest()
-    return metadata, raw
+    return data.getvalue().encode('utf-8')
 
 
 def publish(path, data):
@@ -124,6 +128,22 @@ class Writer:
         self.queue.put(None)
         self.thread.join()
 
+    def recover(self, rows):
+        # Capture replaces the list when an attempt ends. Never queue active rows.
+        if len(rows) > 1:
+            self.queue.put(rows)
+
+    def save_partial(self, rows):
+        folder = self.outbox.folder / 'recovery'
+        folder.mkdir(exist_ok=True)
+        path = folder / f'{rows[0].sample.utc_ns}.partial.csv'
+        publish(path, csv_bytes(rows))
+        self.report('info', 'Incomplete attempt retained for inspection: ' + str(path))
+        files = sorted(p for p in folder.glob('*.partial.csv')
+                       if re.fullmatch(r'[0-9]+\.partial\.csv', p.name))
+        for old in files[:-3]:
+            old.unlink(missing_ok=True)
+
     def work(self):
         self.retry()
         while True:
@@ -135,6 +155,12 @@ class Writer:
             if drive is None:
                 self.retry()
                 return
+            if isinstance(drive, list):
+                try:
+                    self.save_partial(drive)
+                except OSError as error:
+                    self.report('info', 'Incomplete recording recovery error: ' + str(error))
+                continue
             # Do not release the only copy if even the local staging disk is full.
             while True:
                 try:

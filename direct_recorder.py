@@ -33,6 +33,8 @@ def record(home, game, destination, correction, stop, reader=None, notify=report
         while not stop.is_set():
             now = time.monotonic()
             frame = None
+            prior_rows = capture.rows
+            drive = None
             try:
                 frame = reader.sample()
                 previous = capture.previous
@@ -49,6 +51,8 @@ def record(home, game, destination, correction, stop, reader=None, notify=report
                 stop.wait(.5)
             if capture.previous and now - last_advance > .75:
                 capture.reset('Waiting for advancing telemetry')
+            if prior_rows is not capture.rows and drive is None:
+                writer.recover(prior_rows)
             if capture.status != previous_status:
                 notify('status', capture.status)
                 previous_status = capture.status
@@ -58,9 +62,8 @@ def record(home, game, destination, correction, stop, reader=None, notify=report
                 live.update(state, capture.session_id, asdict(frame) if frame else None)
                 next_live = now + .1
             stop.wait(max(0, 1 / 60 - (time.monotonic() - now)))
-        if len(capture.rows) > 1:
-            notify('info', 'Unfinished attempt discarded.')
     finally:
+        writer.recover(capture.rows)
         live.close()
         writer.close()
 
