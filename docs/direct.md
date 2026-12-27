@@ -8,7 +8,11 @@ Use **AC-Telemetry-Recorder-Pilot.exe** on 64-bit Windows with Assetto Corsa in 
 2. For Michigan 18, leave correction checked and use the default layout with an installed course profile. For a circuit such as Imola, the Recorder always uses the game's lap timing. Unchecking correction forces native timing for every track. On an open course, native timing may include the return loop or never count a lap.
 3. Click **Start recording** before crossing the start line. Wait for **Ready** or **Recording**. Leave the pits and drive a full run. On a circuit, finish the out-lap and then drive a timed lap. Avoid pausing, resetting or returning to pits during the attempt.
 4. Wait for **Saved** and the file path. The activity log shows the full name. **Open recordings** opens that folder. Keep each CSV alongside the matching JSON. Select this folder manually in the Viewer if it opens the legacy folder.
-5. **Stop** discards an unfinished attempt and drains completed saves. If a save is pending, restore folder access and start again with the same destination. If the local disk is full, free space and let the Recorder finish before closing Windows.
+5. **Stop** ends the attempt and finishes queued saves. If a save is pending, restore folder access and start again with the same destination. If the local disk is full, free space and let the Recorder finish before closing Windows.
+
+### Incomplete attempts
+
+After a stop or interruption, the Recorder keeps the three most recent incomplete attempts with at least two samples per destination in `%LOCALAPPDATA%\UBCO Motorsports\Michigan Telemetry\direct-pending\<destination key>\recovery`. The activity log shows the path. Copy a `*.partial.csv` elsewhere to keep it. These raw samples are for inspection only. They have no completed timing result and stay out of the Viewer. Recovery requires the Recorder to finish writing and does not cover a sudden process or power loss.
 
 ## Build and repeat the checks
 
@@ -32,7 +36,7 @@ The local installation identified AC 1.16.4 x64, Michigan 18 v0.1 (course 1, def
 
 - [ ] Start Practice on Michigan 18. Check identity, zero and moving speed, pedal direction and units against AC. With correction on, cross both gates, restart the session promptly, and verify one matching pair with the installed version and full reported length. Compare to independent gate timing.
 - [ ] Disable correction and verify the Recorder uses native timing. Drive a full counted Practice lap at Imola without a Michigan profile. Compare the exported duration and lap number with AC's last-lap display.
-- [ ] Stop mid-run, reset and start again. Confirm no partial or duplicate files. Temporarily make the destination unavailable after starting, restore it and verify a completed save recovers once.
+- [ ] Stop mid-run, reset and start again. Confirm the recordings folder contains no partial or duplicate files. Temporarily make the destination unavailable after starting, restore it and verify a completed save recovers once.
 - [ ] Read, close and reopen the snapshot during a drive. Verify fresh timestamps, uninterrupted saving and the final stopped or stale state. Open both real pairs in the Viewer.
 
 ## Data source and boundaries
@@ -46,7 +50,7 @@ The local installation identified AC 1.16.4 x64, Michigan 18 v0.1 (course 1, def
 | acpmf_graphics | 248 normalizedCarPosition, 252 carCoordinates | Raw spline fraction and world X, Y, Z in metres |
 | acpmf_physics | 0 packetId, 4 gas, 8 brake, 28 speedKmh | Counter, two pedal fractions from 0 to 1, km/h |
 
-The Recorder polls at up to 60 Hz. It rechecks both packet IDs and accepts advancing samples. Pages can update at different times. Do not assume simultaneous acquisition or a fixed sample interval. The session ID is a Recorder-generated UUID. Lost feeds, non-live states, changed identities, counter regressions and gaps over 750 ms break continuity. Pit entry, implausible position jumps, large reversals, skipped eighths and clock resets invalidate attempts. Attempts are limited to 240,000 rows. These are capture checks, not track-limit rulings.
+The Recorder polls at up to 60 Hz. It rechecks both packet IDs and accepts advancing samples. Pages can update at different times. Do not assume simultaneous acquisition or a fixed sample interval. The session ID is a Recorder-generated UUID. Lost feeds, non-live states, changed identities, counter regressions and gaps over 750 ms break continuity. Pit entry, implausible position jumps, large reversals, skipped eighths and unexpected clock resets invalidate attempts. After all eight divisions, a native clock reset or lap increment within the last 5 m of the Michigan reference line allows up to one second for a forward finish crossing. A second timing change cannot extend the window. The gate crossing still determines the time. Attempts are limited to 240,000 rows. These are capture checks, not track-limit rulings.
 
 - **Michigan** uses [the installed profile reader](../michigan_position.py) for `michigan18_complete/telemetry/course_profile.json`. It checks IDs, schema, AI line and timing model hashes. No bundled fallback is used. Forward crossings of both finite X/Z gates bound the run. Interpolate the crossing times between adjacent monotonic samples. Project X/Z onto the nearest AI segment, clip progress between the gates and scale it to the profile's reported length. Course 1 uses 1,137.918 m for v0.1. Course 2 uses 1,124.772 m for v0.2. The return loop is excluded. Gate timing measures real elapsed time at normal game speed.
 - **Native** requires a start within the first second and 5% of the lap, ordered progress through all eight divisions, a wrap from the last 5% to the first 5%, one added lap and a positive last-lap time consistent with the preceding clock. The finish row uses AC's last-lap time. That packet can also start the next lap. No metric distance is inferred from a normalized spline.

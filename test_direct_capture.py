@@ -38,6 +38,51 @@ class PilotTests(unittest.TestCase):
         self.assertLess(drive.finish_ns, drive.rows[-1].sample.tick_ns)
         self.assertEqual(float(rows[0]['throttle_pct']), 100 * float(rows[0]['gas_raw']))
 
+    def test_michigan_native_wrap_just_before_gate(self):
+        install_fixture(self.tracks)
+        samples = list(frames(True))
+        for lap, clock in [(0, 0), (1, 63800), (1, 0)]:
+            with self.subTest(lap=lap, clock=clock):
+                near = replace(samples[-1], x=1137.318, current_ms=clock, laps=lap)
+                finish = replace(near, graphics_id=200, physics_id=600,
+                                 tick_ns=near.tick_ns + 50_000_000, x=1138.318,
+                                 current_ms=50, laps=1)
+                capture = Capture(self.tracks)
+                self.assertFalse(replay(capture, samples[:-1] + [near]))
+                self.assertIn('finish gate', capture.status)
+                drive, = replay(capture, [finish, finish])
+                self.assertAlmostEqual(drive.rows[-1].elapsed, 64.13)  # 64.1 s to near sample, then 60% of 50 ms.
+                self.assertEqual(drive.rows[-1].distance, 1137.918)
+
+    def test_michigan_wrap_cannot_replace_a_gate_or_extend_deadline(self):
+        install_fixture(self.tracks)
+        samples = list(frames(True))
+        near = replace(samples[-1], x=1137.318, current_ms=0)
+        def later(i, **changes):
+            return replace(near, graphics_id=200+i, physics_id=600+i,
+                           tick_ns=near.tick_ns + i*400_000_000, **changes)
+        for ending in [
+                [replace(near, x=1130), later(1, x=1139)],
+                [near, later(1, in_pit=1), later(2, x=1139)],
+                [near, later(1, x=5000), later(2, x=1139)],
+                [near, later(1), later(2, laps=1), later(3, laps=1), later(4, x=1139, laps=1)]]:
+            self.assertFalse(replay(Capture(self.tracks), samples[:-1] + ending))
+
+    def test_recovery_retains_three_partial_files_outside_viewer(self):
+        writer = Writer(Outbox(self.home, self.output), lambda *e: None)
+        drive, = replay(Capture(self.tracks), frames())
+        try:
+            for i in range(4):
+                writer.recover(drive.rows[i:i+5])
+        finally:
+            writer.close()
+        paths = sorted(self.home.rglob('*.partial.csv'))
+        self.assertEqual(len(paths), 3)
+        self.assertEqual(paths[0].name, f'{drive.rows[1].sample.utc_ns}.partial.csv')
+        self.assertEqual(len(paths[0].read_text().splitlines()), 6)
+        self.assertFalse(self.output.exists())
+        self.assertFalse(list(self.home.rglob('*.pending')))
+
     def test_missing_mismatched_or_damaged_profile(self):
         first = next(frames(True))
         with self.assertRaisesRegex(ValueError, 'Install'):
@@ -142,6 +187,7 @@ class PilotTests(unittest.TestCase):
         self.assertTrue(locked.called)
         self.assertEqual(len([e for e in events if e[0] == 'saved']), 2)
         self.assertTrue(any(e[0] == 'info' for e in events))
+        self.assertEqual(len(list(self.home.rglob('*.partial.csv'))), 1)
         metadata = [json.loads(path.read_text()) for path in self.output.glob('*.json')]
         self.assertEqual(len({m['session_id'] for m in metadata}), 2)
         self.assertEqual(len(list(self.output.glob('*.csv'))), 2)

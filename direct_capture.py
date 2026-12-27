@@ -9,6 +9,8 @@ from michigan_position import TRACK_ID, cross, load_installed_course, unique_fie
 
 LIVE, PRACTICE = 2, 0
 MAX_ROWS = 240_000
+FINISH_WINDOW_NS = 1_000_000_000
+FINISH_APPROACH_M = 5.0
 
 
 @dataclass(frozen=True)
@@ -100,6 +102,7 @@ class Capture:
 
     def clear_attempt(self):
         self.rows = []
+        self.finish_deadline = None
         self.start_ns = None
         self.progress = 0
         self.next_eighth = 0
@@ -176,13 +179,25 @@ class Capture:
                 self.status = 'Recording Michigan 18 v' + course.release
             return None
         finish = route.finish.crossing(prev, frame)
-        if finish is None and (frame.laps != prev.laps or
-                               (frame.current_ms + 100 < prev.current_ms and self.progress > .01)):
-            self.reset('Timing reset before finish. Waiting for start.')
+        # AC can count the lap before the sampled car centre reaches the gate.
+        # A counter change and a clock reset may arrive on different packets.
+        reset = frame.laps != prev.laps or (
+            frame.current_ms + 100 < prev.current_ms and self.progress > .01)
+        if reset and finish is None and self.finish_deadline is None:
+            remaining = (1 - fraction) * course.scored_geometry_length
+            if self.next_eighth != 8 or remaining > FINISH_APPROACH_M:
+                self.reset('Timing reset before finish. Waiting for start.')
+                return None
+            self.finish_deadline = frame.tick_ns + FINISH_WINDOW_NS
+        if self.finish_deadline is not None and (
+                finish if finish is not None else frame.tick_ns) > self.finish_deadline:
+            self.reset('Finish gate not crossed after timing reset. Waiting for start.')
             return None
         if not self.advance(fraction):
             return None
         self.status = 'Recording Michigan 18 v' + course.release
+        if self.finish_deadline is not None:
+            self.status = 'Recording - waiting for Michigan finish gate'
         if finish is not None and self.next_eighth == 8 and fraction >= .95:
             self.rows.append(Row(frame, (finish - self.start_ns) / 1e9, course.length))
             return self.complete(finish)
