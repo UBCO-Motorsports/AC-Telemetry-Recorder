@@ -247,6 +247,24 @@ internal static class Program
         Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
     }
 
+    internal static string ViewerPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Programs", "AC Telemetry Viewer", "AC Telemetry Viewer.exe");
+
+    internal static void OpenViewer()
+    {
+        if (!File.Exists(ViewerPath))
+            throw new FileNotFoundException(
+                "AC Telemetry Viewer is not installed. Install it from the AC Telemetry Viewer Windows installer, " +
+                "then choose Open in Telemetry Viewer again. Your saved run is kept in the recordings folder.");
+        // The Viewer is single-instance. A second launch focuses the open window and refreshes the latest run.
+        Process.Start(new ProcessStartInfo(ViewerPath)
+        {
+            WorkingDirectory = Path.GetDirectoryName(ViewerPath),
+            UseShellExecute = true
+        });
+    }
+
     internal static void OpenRun(string filename)
     {
         if (string.IsNullOrEmpty(filename) || Path.GetFileName(filename) != filename ||
@@ -465,7 +483,7 @@ internal sealed class RecordingWindow : Form
     private readonly TextBox log = new TextBox();
     private readonly Button start = new Button(), stop = new Button();
     private readonly Label status = new Label(), lastRun = new Label(), lastFile = new Label();
-    private readonly Button openLast = new Button();
+    private readonly Button openLast = new Button(), viewer = new Button();
     private readonly System.Windows.Forms.Timer savedNotice = new System.Windows.Forms.Timer { Interval = 4000 };
     private string currentStatus = "Starting Telemetry Tool";
     private string lastFilename;
@@ -500,13 +518,24 @@ internal sealed class RecordingWindow : Form
         log.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
         Controls.Add(log);
         lastRun.Text = "Last saved run: none yet";
-        lastRun.SetBounds(23, 279, 510, 24);
+        lastRun.SetBounds(23, 279, 365, 24);
         lastRun.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(lastRun);
         lastFile.AutoEllipsis = true;
-        lastFile.SetBounds(23, 305, 510, 25);
+        lastFile.SetBounds(23, 305, 365, 25);
         lastFile.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(lastFile);
+        viewer.Text = "Open in Telemetry Viewer";
+        viewer.AccessibleName = "Open in Telemetry Viewer";
+        viewer.Enabled = false;
+        viewer.SetBounds(400, 284, 142, 31);
+        viewer.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+        viewer.Click += (sender, args) =>
+        {
+            try { Program.OpenViewer(); }
+            catch (Exception error) { Add("Saved run kept. " + error.Message); }
+        };
+        Controls.Add(viewer);
         openLast.Text = "Open";
         openLast.AccessibleName = "Open last saved run";
         openLast.Enabled = false;
@@ -654,6 +683,7 @@ internal sealed class RecordingWindow : Form
         openLast.Enabled = true;
         if (justSaved)
         {
+            viewer.Enabled = true;
             status.Text = "Run saved";
             savedNotice.Stop();
             savedNotice.Start();

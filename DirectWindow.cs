@@ -10,7 +10,7 @@ using System.Windows.Forms;
 internal sealed class DirectWindow : Form
 {
     private readonly TextBox game = new TextBox(), output = new TextBox(), log = new TextBox();
-    private readonly Button start = new Button(), stop = new Button(), open = new Button();
+    private readonly Button start = new Button(), stop = new Button(), open = new Button(), viewer = new Button();
     private readonly CheckBox correction = new CheckBox();
     private readonly Label status = new Label(), saved = new Label();
     private readonly Panel options = new Panel();
@@ -42,8 +42,11 @@ internal sealed class DirectWindow : Form
         start.Text = "Start recording";
         stop.Text = "Stop";
         open.Text = "Open recordings";
+        viewer.Text = "Open in Telemetry Viewer";
         start.SetBounds(22, 230, 150, 35);
         stop.SetBounds(180, 230, 100, 35);
+        viewer.SetBounds(288, 230, 206, 35);
+        viewer.Enabled = false;
         open.SetBounds(502, 230, 166, 35);
         stop.Enabled = false;
         start.Click += async (sender, args) => await StartCapture();
@@ -53,6 +56,15 @@ internal sealed class DirectWindow : Form
             try { Process.Start(new ProcessStartInfo(OutputFolder()) { UseShellExecute = true }); }
             catch (Exception error) { Note(error.Message); }
         };
+        viewer.Click += (sender, args) =>
+        {
+            try { Program.OpenViewer(); }
+            catch (Exception error)
+            {
+                Note(error.Message);
+                saved.Text = "Saved run kept. " + error.Message;
+            }
+        };
         saved.SetBounds(22, 282, 644, 48);
         saved.AutoEllipsis = true;
         saved.Text = "No completed runs saved this session.";
@@ -61,7 +73,7 @@ internal sealed class DirectWindow : Form
         log.ScrollBars = ScrollBars.Vertical;
         log.AccessibleName = "Recorder activity";
         options.Controls.Add(correction);
-        Controls.AddRange(new Control[] { status, options, start, stop, open, saved, log });
+        Controls.AddRange(new Control[] { status, options, start, stop, viewer, open, saved, log });
         game.Text = Directory.Exists(@"C:\Games\Assetto Corsa") ? @"C:\Games\Assetto Corsa" : "";
         output.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                                    "Michigan Telemetry Recordings");
@@ -120,6 +132,7 @@ internal sealed class DirectWindow : Form
                 if (item["event"] == "saved")
                 {
                     saved.Text = "Saved: " + text;
+                    viewer.Enabled = true;
                     Note(saved.Text);
                 }
                 else

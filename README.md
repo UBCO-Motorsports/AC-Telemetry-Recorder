@@ -19,7 +19,7 @@ The build bundles an isolated Python runtime and prints the installer SHA-256. T
 
 1. Close Assetto Corsa, Telemetry Tool and any AC telemetry relays. Open the installer, confirm the game, Telemetry Tool and recordings folders, and click **Set Up**.
 2. Choose **Start Recorder** on the confirmation screen or use the **AC Telemetry Recorder** desktop shortcut. Open Michigan 18 in **Practice** through Content Manager.
-3. Wait for **Recording** with the track release and course version, drive through both timing gates and wait for **Run saved**. Use **Open Recordings Folder** to find the CSV and its metadata. The default folder is **Michigan Telemetry Recordings** in Windows Documents.
+3. Wait for **Recording** with the track release and course version, drive through both timing gates and wait for **Run saved**. Use **Open Recordings Folder** to find the CSV and its metadata, or choose **Open in Telemetry Viewer** after the save to review the run in the installed [AC Telemetry Viewer](https://github.com/UBCO-Motorsports/AC-Telemetry-Viewer). The default folder is **Michigan Telemetry Recordings** in Windows Documents.
 4. **Stop Recording** leaves the recorder open. Choose **Start Recording** to arm it again. To restore the previous plugin and Telemetry Tool settings, close all three apps, reopen the installer and choose **Undo Setup**. Existing exports are retained.
 
 The recordings folder is stored in the `recordings_dir` field of `%LOCALAPPDATA%\UBCO Motorsports\Michigan Telemetry\settings.json` (schema version 1).
