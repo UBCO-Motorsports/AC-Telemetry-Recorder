@@ -1,0 +1,35 @@
+{
+  "format": "ac-standalone",
+  "schema_version": 1,
+  "completed": true,
+  "csv": "synthetic-michigan18.csv",
+  "saved_at_utc": "2026-12-26T00:01:04.700000+00:00",
+  "synthetic": true,
+  "ac_version": "simulated",
+  "shared_memory_version": "fixture",
+  "track_id": "michigan18_complete",
+  "layout_id": "",
+  "car": "example_ev",
+  "session_id": "22222222222222222222222222222222",
+  "session_type": "Practice",
+  "run_number": 1,
+  "lap_number": null,
+  "lap_time_s": 64.0,
+  "lap_boundaries_s": [
+    0,
+    64.0
+  ],
+  "boundary_ticks_ns": [
+    700000000,
+    64700000000
+  ],
+  "timing_basis": "interpolated gates / monotonic clock",
+  "course_source": "installed course_profile.json",
+  "track_release_version": "0.1",
+  "course_version": "1",
+  "profile_token": "077872648014fce7b99c75ba61f70586d764f8a5ce1b2e64167c2a580db2ce75",
+  "course_length_m": 1137.918,
+  "direction": "forward",
+  "sample_count": 161,
+  "csv_sha256": "911cb10a275cfae3203ada4082b87355ec9c6e8face0d740b0e2b7b87096c585"
+}

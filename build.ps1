@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$PythonRoot,
-    [Parameter(Mandatory = $true)][string]$Output
+    [Parameter(Mandatory = $true)][string]$Output,
+    [switch]$Direct
 )
 $ErrorActionPreference = 'Stop'
 $python = Join-Path $PythonRoot 'python.exe'
@@ -8,12 +9,13 @@ $version = & $python -c 'import struct,sys; print(f"{sys.version_info.major}.{sy
 if ($version -ne '3.13-64') { throw "Use a 64-bit CPython 3.13 Windows installation." }
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $icon = Join-Path $PSScriptRoot 'michigan-logo.ico'
-$outputPath = [IO.Path]::GetFullPath($Output)
+$outputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
 $parent = [IO.Path]::GetDirectoryName($outputPath)
 [IO.Directory]::CreateDirectory($parent) | Out-Null
 $payload = Join-Path $parent ('mi18-build-' + [guid]::NewGuid().ToString('N') + '.zip')
 try {
-    & $python (Join-Path $PSScriptRoot 'build_payload.py') $PythonRoot $payload
+    $mode = if ($Direct) { 'direct' } else { 'legacy' }
+    & $python (Join-Path $PSScriptRoot 'build_payload.py') $PythonRoot $payload $mode
     if ($LASTEXITCODE) { throw 'Could not build the Python payload.' }
     $compilerOptions = @(
         '/nologo', '/optimize+', '/target:winexe', '/platform:x64', "/out:$outputPath",
@@ -23,6 +25,10 @@ try {
         '/reference:System.IO.Compression.FileSystem.dll', '/reference:Microsoft.CSharp.dll',
         (Join-Path $PSScriptRoot 'Setup.cs')
     )
+    if ($Direct) {
+        $compilerOptions += '/define:DIRECT_PILOT'
+        $compilerOptions += (Join-Path $PSScriptRoot 'DirectWindow.cs')
+    }
     & $compiler @compilerOptions
     if ($LASTEXITCODE) { throw 'Could not compile the installer.' }
     Get-FileHash -LiteralPath $outputPath -Algorithm SHA256

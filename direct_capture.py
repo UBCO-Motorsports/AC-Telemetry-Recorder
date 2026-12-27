@@ -1,0 +1,219 @@
+"""State machine for completed AC Practice laps and Michigan gate-to-gate runs."""
+from dataclasses import dataclass
+import json
+from math import dist
+import uuid
+
+from ac_memory import Sample
+from michigan_position import TRACK_ID, cross, load_installed_course, unique_fields
+
+LIVE, PRACTICE = 2, 0
+MAX_ROWS = 240_000
+
+
+@dataclass(frozen=True)
+class Gate:
+    left: tuple
+    right: tuple
+    sign: float
+
+    @classmethod
+    def from_profile(cls, course, points, station):
+        left, right = points
+        edge = right[0] - left[0], right[1] - left[1]
+        for _, _, dx, dz, _, start, length in course.segments:
+            if start <= station <= start + length:
+                sign = cross((dx, dz), edge)
+                if abs(sign) > 1e-9:
+                    return cls(left, right, sign)
+        raise ValueError('Timing gate does not cross the course.')
+
+    def crossing(self, a, b):
+        # Finite gate, forward travel only. Return fraction of the sample interval.
+        motion = b.x - a.x, b.z - a.z
+        edge = self.right[0] - self.left[0], self.right[1] - self.left[1]
+        offset = self.left[0] - a.x, self.left[1] - a.z
+        divisor = cross(motion, edge)
+        if divisor * self.sign <= 0:
+            return None
+        t, u = cross(offset, edge) / divisor, cross(offset, motion) / divisor
+        if 0 <= t <= 1 and 0 <= u <= 1:
+            return a.tick_ns + round(t * (b.tick_ns - a.tick_ns))
+        return None
+
+
+@dataclass(frozen=True)
+class Route:
+    course: object
+    start: Gate
+    finish: Gate
+
+    @classmethod
+    def installed(cls, tracks, layout):
+        # The pilot never silently substitutes the bundled legacy profile.
+        if layout:
+            raise ValueError('Select the default Michigan 18 layout or turn off correction.')
+        path = tracks / TRACK_ID / 'telemetry' / 'course_profile.json'
+        if not path.is_file():
+            raise ValueError('Install the Michigan 18 course profile or turn off correction.')
+        data = path.read_bytes()
+        config = json.loads(data.decode('utf-8-sig'), object_pairs_hook=unique_fields)
+        course = load_installed_course(str(tracks), TRACK_ID, layout, {})
+        if data != path.read_bytes():
+            raise ValueError('Course profile changed. Restart recording.')
+        expected = {'1': (1137.918, '0.1'), '2': (1124.772, '0.2')}.get(course.version)
+        if expected and (abs(course.length - expected[0]) >= .001 or course.release != expected[1]):
+            raise ValueError('Inconsistent Michigan release, version or distance scale.')
+        return cls(course, Gate.from_profile(course, config['start_gate_xz'], course.start),
+                   Gate.from_profile(course, config['finish_gate_xz'], course.finish))
+
+
+@dataclass(frozen=True, slots=True)
+class Row:
+    sample: Sample
+    elapsed: float
+    distance: float | None
+
+
+@dataclass(frozen=True)
+class Drive:
+    session_id: str
+    number: int
+    rows: list[Row]
+    route: Route | None
+    start_ns: int
+    finish_ns: int
+
+
+class Capture:
+    def __init__(self, tracks, correct=True):
+        self.tracks, self.correct = tracks, correct
+        self.reset('Waiting for Assetto Corsa Practice')
+
+    def reset(self, status):
+        self.previous = None
+        self.session_id = None
+        self.status = status
+        self.number = 0
+        self.route = None
+        self.clear_attempt()
+
+    def clear_attempt(self):
+        self.rows = []
+        self.start_ns = None
+        self.progress = 0
+        self.next_eighth = 0
+
+    def connect(self, frame):
+        if self.correct and frame.track == TRACK_ID:
+            self.route = Route.installed(self.tracks, frame.layout)
+        self.session_id = uuid.uuid4().hex
+        self.previous = frame
+        self.status = 'Waiting for advancing telemetry'
+
+    def observe(self, frame):
+        if not frame or frame.session != PRACTICE or frame.state != LIVE:
+            self.reset('Waiting for live Practice' if frame else 'Waiting for Assetto Corsa')
+            return None
+        prev = self.previous
+        if prev and (prev.identity != frame.identity or frame.laps < prev.laps
+                     or frame.laps > prev.laps + 1 or frame.graphics_id < prev.graphics_id
+                     or frame.physics_id < prev.physics_id or frame.tick_ns - prev.tick_ns > 750_000_000):
+            self.reset('Session changed')
+            prev = None
+        if not prev:
+            self.connect(frame)
+            return None
+        if frame.graphics_id == prev.graphics_id or frame.physics_id == prev.physics_id:
+            return None
+        self.previous = frame
+        if frame.in_pit:
+            self.clear_attempt()
+            self.status = 'Ready - leave the pits and cross the start line'
+            return None
+        if (frame.laps < 0 or frame.tick_ns <= prev.tick_ns
+                or dist((prev.x, prev.y, prev.z), (frame.x, frame.y, frame.z)) >
+                4 + 165 * (frame.tick_ns - prev.tick_ns) / 1e9):
+            self.clear_attempt()
+            self.status = 'Waiting for a clean start outside the pits'
+            return None
+        if len(self.rows) >= MAX_ROWS:
+            self.reset('Attempt too long. Waiting for a new start.')
+            return None
+        if self.route:
+            return self.michigan(prev, frame)
+        return self.circuit(prev, frame)
+
+    def advance(self, fraction):
+        eighth = min(7, int(fraction * 8))
+        if eighth > self.next_eighth or fraction < self.progress - .05:
+            self.clear_attempt()
+            self.status = 'Partial or reset attempt discarded'
+            return False
+        if eighth == self.next_eighth:
+            self.next_eighth += 1
+        self.progress = max(fraction, self.progress)
+        return True
+
+    def complete(self, finish_ns):
+        self.number += 1
+        drive = Drive(self.session_id, self.number, self.rows, self.route, self.start_ns, finish_ns)
+        self.clear_attempt()
+        self.status = 'Completed. Saving recording...'
+        return drive
+
+    def michigan(self, prev, frame):
+        route = self.route
+        course = route.course
+        fraction = course.normalized(frame.x, frame.y, frame.z)
+        if not self.rows:
+            self.status = 'Ready - Michigan 18 v' + course.release + ' - cross the start gate'
+            start = route.start.crossing(prev, frame)
+            if start is not None and fraction < .05 and not prev.in_pit:
+                self.start_ns = start
+                self.rows.append(Row(frame, 0.0, 0.0))
+                self.advance(0.0)
+                self.status = 'Recording Michigan 18 v' + course.release
+            return None
+        finish = route.finish.crossing(prev, frame)
+        if finish is None and (frame.laps != prev.laps or
+                               (frame.current_ms + 100 < prev.current_ms and self.progress > .01)):
+            self.reset('Timing reset before finish. Waiting for start.')
+            return None
+        if not self.advance(fraction):
+            return None
+        self.status = 'Recording Michigan 18 v' + course.release
+        if finish is not None and self.next_eighth == 8 and fraction >= .95:
+            self.rows.append(Row(frame, (finish - self.start_ns) / 1e9, course.length))
+            return self.complete(finish)
+        elapsed = (frame.tick_ns - self.start_ns) / 1e9
+        self.rows.append(Row(frame, elapsed, round(fraction * course.length, 6)))
+        return None
+
+    def circuit(self, prev, frame):
+        # A timer wrap alone is also seen on reset. Require an actual counted lap.
+        completed = None
+        if self.rows and frame.laps == prev.laps + 1:
+            if (self.next_eighth == 8 and prev.spline >= .95 and 0 <= frame.spline <= .05
+                    and 0 <= frame.current_ms <= 1000 and frame.last_ms > 0
+                    and 0 <= frame.last_ms - prev.current_ms <= 750):
+                self.rows.append(Row(frame, frame.last_ms / 1000, None))
+                completed = self.complete(frame.tick_ns)
+            else:
+                self.clear_attempt()
+        if frame.current_ms < prev.current_ms and frame.laps == prev.laps and self.rows:
+            self.reset('Lap clock reset. Waiting for a new lap.')
+            return None
+        if not 0 <= frame.spline <= 1 or frame.current_ms < 0:
+            self.clear_attempt()
+            self.status = 'Waiting for valid native lap data'
+            return completed
+        if not self.rows:
+            self.status = 'Ready - ' + frame.track + ' - waiting for native lap start'
+            if frame.current_ms > 1000 or frame.spline > .05:
+                return completed
+            self.start_ns = frame.tick_ns
+        if self.advance(frame.spline):
+            self.rows.append(Row(frame, frame.current_ms / 1000, None))
+            self.status = 'Recording ' + frame.track + ' - native lap ' + str(frame.laps + 1)
+        return completed

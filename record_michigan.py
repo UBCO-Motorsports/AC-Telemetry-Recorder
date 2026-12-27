@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 
+from ac_memory import SharedMemory
 from deploy_integration import TOOL_SETTINGS, journal, atomic_write, settings_values
 from install_telemetry import RELAY, SESSION_TOOL, need_closed, shared_root, tool_data
 from michigan_position import PROFILE_ACK, RELAY_PORT, TRACK_ID, load_installed_course
@@ -22,7 +23,6 @@ from prepare_integration import digest
 END_TOLERANCE_M = 20
 EXPORT_POLL_INTERVAL_S = 0.25
 EXPORT_FLUSH_INTERVALS = 12
-MAP_NAMES = ('acpmf_static', 'acpmf_graphics', 'acpmf_physics')
 
 
 def status(message):
@@ -137,46 +137,6 @@ def tool_pids(tool):
 def process_snapshot():
     from install_telemetry import active_processes
     return active_processes()
-
-
-class SharedMemory:
-    def __init__(self):
-        self.kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-        self.kernel.OpenFileMappingW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
-        self.kernel.OpenFileMappingW.restype = wintypes.HANDLE
-        self.kernel.MapViewOfFile.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
-                                             wintypes.DWORD, ctypes.c_size_t]
-        self.kernel.MapViewOfFile.restype = ctypes.c_void_p
-        self.kernel.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
-        self.kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-
-    def read(self, name, size):
-        # Open the mapping created by AC. Creating a missing mapping could mask a stale session.
-        handle = self.kernel.OpenFileMappingW(4, False, 'Local\\' + name)
-        if not handle:
-            return None
-        try:
-            view = self.kernel.MapViewOfFile(handle, 4, 0, 0, size)
-            if not view:
-                return None
-            try:
-                return ctypes.string_at(view, size)
-            finally:
-                self.kernel.UnmapViewOfFile(view)
-        finally:
-            self.kernel.CloseHandle(handle)
-
-    def frame(self):
-        static = self.read(MAP_NAMES[0], 590)
-        graphics = self.read(MAP_NAMES[1], 12)
-        physics = self.read(MAP_NAMES[2], 4)
-        if not all((static, graphics, physics)):
-            return None
-        track = static[134:200].decode('utf-16-le', errors='replace').split('\0', 1)[0]
-        layout = static[524:590].decode('utf-16-le', errors='replace').split('\0', 1)[0]
-        graphic_id, state, session = struct.unpack('<iii', graphics)
-        physics_id, = struct.unpack('<i', physics)
-        return track, layout, state, session, graphic_id, physics_id
 
 
 class Session:

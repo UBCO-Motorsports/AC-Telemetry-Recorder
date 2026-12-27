@@ -1,0 +1,2 @@
+# CSV bytes must match the checksum in the companion metadata.
+examples/*.csv text eol=lf
