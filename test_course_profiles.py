@@ -373,6 +373,68 @@ internal static class RecorderUiTest
             result = subprocess.run(command, capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_viewer_button_enables_after_save_and_missing_viewer_explains_recovery(self):
+        compiler = Path(os.environ['WINDIR']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+        harness = self.root / 'ViewerButtonTest.cs'
+        harness.write_text(r'''
+using System;
+using System.IO;
+using System.Reflection;
+using System.Windows.Forms;
+
+internal static class ViewerButtonTest
+{
+    [STAThread]
+    private static void Main()
+    {
+        const BindingFlags members = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Static;
+        var type = typeof(RecordingWindow);
+        using (var window = new RecordingWindow())
+        {
+            var viewer = (Button)type.GetField("viewer", members).GetValue(window);
+            var saved = type.GetMethod("ShowSavedRun", members);
+            const string run = "{\"csv\":\"run.csv\",\"saved_at_utc\":\"2026-11-30T20:00:00Z\",\"lap_time_s\":42.0}";
+            Check(!viewer.Enabled, "Viewer was offered before a save.");
+            saved.Invoke(window, new object[] { run, false });
+            Check(!viewer.Enabled, "A historical run enabled the Viewer button.");
+            saved.Invoke(window, new object[] { run, true });
+            Check(viewer.Enabled, "A complete save did not enable the Viewer button.");
+        }
+        Program.ViewerPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".exe");
+        try
+        {
+            Program.OpenViewer();
+            throw new InvalidOperationException("Missing Viewer did not fail.");
+        }
+        catch (FileNotFoundException error)
+        {
+            Check(error.Message.Contains("not installed") && error.Message.Contains("saved run is kept"),
+                  "Recovery message is incomplete.");
+        }
+    }
+
+    private static void Check(bool condition, string message)
+    {
+        if (!condition)
+            throw new InvalidOperationException(message);
+    }
+}
+''', encoding='utf-8')
+        source = self.root / 'Setup.cs'
+        shutil.copyfile(Path(__file__).with_name('Setup.cs'), source)
+        direct = self.root / 'DirectWindow.cs'
+        shutil.copyfile(Path(__file__).with_name('DirectWindow.cs'), direct)
+        output = self.root / 'ViewerButtonTest.exe'
+        references = ('System.Windows.Forms', 'System.Drawing', 'System.Web.Extensions',
+                      'System.IO.Compression', 'System.IO.Compression.FileSystem', 'Microsoft.CSharp')
+        for command in (
+            [str(compiler), '/nologo', '/main:ViewerButtonTest', '/out:' + str(output),
+             *('/reference:' + name + '.dll' for name in references), str(source), str(direct), str(harness)],
+            [str(output)],
+        ):
+            result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

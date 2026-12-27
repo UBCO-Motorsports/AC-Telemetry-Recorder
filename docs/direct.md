@@ -8,7 +8,10 @@ Use **AC-Telemetry-Recorder-Pilot.exe** on 64-bit Windows with Assetto Corsa in 
 2. For Michigan 18, leave correction checked and use the default layout with an installed course profile. For a circuit such as Imola, the Recorder always uses the game's lap timing. Unchecking correction forces native timing for every track. On an open course, native timing may include the return loop or never count a lap.
 3. Click **Start recording** before crossing the start line. Wait for **Ready** or **Recording**. Leave the pits and drive a full run. On a circuit, finish the out-lap and then drive a timed lap. Avoid pausing, resetting or returning to pits during the attempt.
 4. Wait for **Saved** and the file path. The activity log shows the full name. **Open recordings** opens that folder. Keep each CSV alongside the matching JSON. Select this folder manually in the Viewer if it opens the legacy folder.
-5. **Stop** ends the attempt and finishes queued saves. If a save is pending, restore folder access and start again with the same destination. If the local disk is full, free space and let the Recorder finish before closing Windows.
+5. After **Saved**, choose **Open in Telemetry Viewer** to open the installed [AC Telemetry Viewer](https://github.com/UBCO-Motorsports/AC-Telemetry-Viewer). It reuses the Recorder folder and shows the newest completed run. If the Viewer is already open, the button focuses its window and refreshes the run. The button stays disabled until a complete run is saved. If the Viewer is missing or cannot launch, the Recorder explains how to recover and keeps the saved run, the recording controls and **Open recordings** available.
+6. **Stop** ends the attempt and finishes queued saves. If a save is pending, restore folder access and start again with the same destination. If the local disk is full, free space and let the Recorder finish before closing Windows.
+
+The optional Viewer button uses `%LOCALAPPDATA%\Programs\AC Telemetry Viewer\AC Telemetry Viewer.exe`, the entry point created by the Viewer installer. The Viewer remains independently installable, updatable and removable.
 
 ### Incomplete attempts
 
