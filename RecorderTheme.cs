@@ -37,6 +37,11 @@ internal static class RecorderTheme
             // DWMWA_USE_IMMERSIVE_DARK_MODE is ignored on older versions of Windows.
             int dark = 1;
             DwmSetWindowAttribute(window.Handle, 20, ref dark, sizeof(int));
+            if (window.FormBorderStyle == FormBorderStyle.None)
+            {
+                int none = -2; // DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE on Windows 11.
+                DwmSetWindowAttribute(window.Handle, 34, ref none, sizeof(int));
+            }
         };
         foreach (Control item in window.Controls)
         {
@@ -86,9 +91,11 @@ internal static class RecorderTheme
 internal sealed class RecorderBanner : Control
 {
     private readonly Bitmap logo;
+    private readonly bool compact;
 
-    internal RecorderBanner()
+    internal RecorderBanner(Form owner = null)
     {
+        compact = owner == null;
         using (var stream = typeof(RecorderBanner).Assembly.GetManifestResourceStream("ubco-motorsports.png"))
         using (var image = Image.FromStream(stream))
             logo = new Bitmap(image);
@@ -96,8 +103,45 @@ internal sealed class RecorderBanner : Control
         AccessibleName = "UBCO Motorsports | " + Program.AppName;
         AccessibleRole = AccessibleRole.StaticText;
         BackColor = RecorderTheme.Background;
-        Height = 52;
+        Height = compact ? 34 : 46;
         Dock = DockStyle.Top;
+        if (compact) return;
+        var minimize = WindowButton("Minimize", "\uE921");
+        var maximize = WindowButton("Maximize", "\uE922");
+        var close = WindowButton("Close", "\uE8BB");
+        close.FlatAppearance.MouseOverBackColor = RecorderTheme.Stop;
+        minimize.Click += (s, e) => owner.WindowState = FormWindowState.Minimized;
+        maximize.Click += (s, e) => owner.WindowState = owner.WindowState == FormWindowState.Maximized
+            ? FormWindowState.Normal : FormWindowState.Maximized;
+        close.Click += (s, e) => owner.Close();
+        owner.Resize += (s, e) =>
+        {
+            bool full = owner.WindowState == FormWindowState.Maximized;
+            maximize.Text = full ? "\uE923" : "\uE922";
+            maximize.AccessibleName = full ? "Restore" : "Maximize";
+        };
+        Controls.AddRange(new Control[] { minimize, maximize, close });
+    }
+
+    private static Button WindowButton(string name, string glyph)
+    {
+        var button = new Button { AccessibleName = name, Text = glyph, Width = 42,
+            Font = new Font("Segoe MDL2 Assets", 9), FlatStyle = FlatStyle.Flat,
+            Dock = DockStyle.Right, TabStop = false, ForeColor = Color.White,
+            BackColor = RecorderTheme.Background };
+        button.FlatAppearance.BorderSize = 0;
+        button.FlatAppearance.MouseOverBackColor = RecorderTheme.Grid;
+        return button;
+    }
+
+    protected override void WndProc(ref Message message)
+    {
+        if (!compact && message.Msg == 0x0084) // Let the form hit-test the draggable caption.
+        {
+            message.Result = (IntPtr)(-1);
+            return;
+        }
+        base.WndProc(ref message);
     }
 
     protected override void Dispose(bool disposing)
@@ -109,35 +153,37 @@ internal sealed class RecorderBanner : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         const string team = "UBCO MOTORSPORTS";
-        using (var brand = new Font("Segoe UI Black", 14, FontStyle.Italic))
-        using (var title = new Font("Segoe UI", 14))
+        float size = compact ? 8.5f : 13.5f;
+        using (var brand = new Font("Segoe UI Black", size, FontStyle.Italic))
+        using (var title = new Font("Segoe UI", size))
         {
             var g = e.Graphics;
             int teamWidth = TextRenderer.MeasureText(g, team, brand).Width;
             int titleWidth = TextRenderer.MeasureText(g, Program.AppName, title).Width;
-            int markHeight = Height * 21 / 52;
+            int gap = compact ? 5 : 11;
+            int markHeight = compact ? 13 : 21;
             int markWidth = (int)Math.Round((double)markHeight * logo.Width / logo.Height);
-            int x = (Width - teamWidth - titleWidth - markWidth - 36) / 2;
+            int x = (Width - teamWidth - titleWidth - markWidth - 3 * gap) / 2;
             var state = g.Save();
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.DrawImage(logo, x, (Height - markHeight) / 2, markWidth, markHeight);
             g.Restore(state);
             var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine;
-            x += markWidth + 10;
+            x += markWidth + gap;
             TextRenderer.DrawText(g, team, brand, new Rectangle(x, 0, teamWidth, Height), Color.White, flags);
-            x += teamWidth + 13;
-            g.DrawLine(Pens.LightSteelBlue, x, 14, x, Height - 14);
-            TextRenderer.DrawText(g, Program.AppName, title, new Rectangle(x + 13, 0, titleWidth, Height), Color.White, flags);
+            x += teamWidth + gap;
+            g.DrawLine(Pens.LightSteelBlue, x, Height / 4, x, Height - Height / 4);
+            TextRenderer.DrawText(g, Program.AppName, title, new Rectangle(x + gap, 0, titleWidth, Height), Color.White, flags);
         }
     }
 }
 
-internal enum Symbol { Record, Stop, Folder, Viewer }
+internal enum Symbol { None, Record, Stop, Folder }
 
 internal sealed class RecorderButton : Button
 {
-    private readonly Symbol symbol;
+    private Symbol symbol;
     private bool hover, pressed;
 
     internal RecorderButton(string text, Symbol symbol, int width, bool focusable = true)
@@ -156,6 +202,14 @@ internal sealed class RecorderButton : Button
         MouseDown += (s, e) => { pressed = e.Button == MouseButtons.Left; Invalidate(); };
         MouseUp += (s, e) => { pressed = false; Invalidate(); };
         EnabledChanged += (s, e) => { hover = pressed = false; Invalidate(); };
+    }
+
+    internal void SetCaptureState(bool active, bool stopping)
+    {
+        symbol = active ? Symbol.Stop : Symbol.Record;
+        Text = stopping ? "Stopping..." : active ? "Stop recording" : "Start recording";
+        Enabled = !stopping;
+        Invalidate();
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -183,9 +237,10 @@ internal sealed class RecorderButton : Button
             g.DrawPath(outline, box);
         }
         int width = TextRenderer.MeasureText(g, Text, Font).Width;
-        int x = (Width - width - 22) / 2;
-        DrawIcon(g, x, (Height - 16) / 2, ink);
-        TextRenderer.DrawText(g, Text, Font, new Rectangle(x + 22, 0, width, Height), ink,
+        int spacing = symbol == Symbol.None ? 0 : 22;
+        int x = (Width - width - spacing) / 2;
+        if (spacing != 0) DrawIcon(g, x, (Height - 16) / 2, ink);
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(x + spacing, 0, width, Height), ink,
             TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
         if (Focused && ShowFocusCues)
             ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -4, -4), ink, fill);
@@ -211,10 +266,6 @@ internal sealed class RecorderButton : Button
                     g.DrawPolygon(pen, new[] { new Point(0, 2), new Point(6, 2), new Point(8, 4),
                         new Point(16, 4), new Point(16, 14), new Point(0, 14) });
                     g.DrawLine(pen, 0, 7, 16, 7);
-                    break;
-                case Symbol.Viewer:
-                    g.DrawLines(pen, new[] { new Point(0, 9), new Point(4, 9), new Point(7, 1),
-                        new Point(10, 15), new Point(13, 7), new Point(17, 7) });
                     break;
             }
         }

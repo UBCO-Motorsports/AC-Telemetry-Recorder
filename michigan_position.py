@@ -37,10 +37,13 @@ def asset_path(folder, relative):
     return os.path.join(folder, *relative.split('/'))
 
 
-def load_installed_course(tracks, track_id, layout_id, legacy):
+def load_installed_course(tracks, track_id, layout_id, legacy, allow_missing=False):
     """Resolve and validate a profile using AC IDs. This also runs in AC's Python 3.3."""
-    if not re.match(r'^[A-Za-z0-9_-]+\Z', track_id) or (
-            layout_id and not re.match(r'^[A-Za-z0-9_-]+\Z', layout_id)):
+    def safe_id(value):
+        return (value and not value.endswith(('.', ' ')) and
+                not re.search(r'[\\/:*?"<>|\x00-\x1f]', value))
+
+    if not safe_id(track_id) or (layout_id and not safe_id(layout_id)):
         raise ValueError('Invalid Assetto Corsa track or layout ID')
     folder = os.path.join(tracks, track_id)
     telemetry = os.path.join(folder, 'telemetry')
@@ -49,18 +52,28 @@ def load_installed_course(tracks, track_id, layout_id, legacy):
                       os.path.join(folder, layout_id, 'telemetry', 'course_profile.json')]
     else:
         candidates = [os.path.join(telemetry, 'course_profile.json')]
-    found = [path for path in candidates if os.path.lexists(path)]
+    found = []
+    for path in candidates:
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
+            continue
+        found.append(path)
     if len(found) > 1:
         raise ValueError('Multiple course profiles match this layout. Keep one course_profile.json.')
     if found:
         with open(found[0], encoding='utf-8-sig') as stream:
             profile = json.load(stream, object_pairs_hook=unique_fields)
-    elif (track_id, layout_id) == (TRACK_ID, ''):
+    elif legacy is not None and (track_id, layout_id) == (TRACK_ID, ''):
         profile = dict(legacy, schema_version=1, track_id=TRACK_ID, layout_id='',
                        track_release_version='0.1', course_version='1',
                        ai_path='ai/fast_lane.ai',
                        timing_file_sha256={'ai/fast_lane.ai': legacy['ai_sha256'],
                                            TRACK_ID + '.kn5': legacy['model_sha256']})
+    elif allow_missing:
+        return None
+    elif legacy is None and track_id == TRACK_ID:
+        raise ValueError('Install the Michigan 18 course profile for the selected layout.')
     else:
         raise ValueError('No course profile for this track layout. Install its course_profile.json.')
     if (not isinstance(profile, dict) or type(profile.get('schema_version')) is not int
@@ -106,10 +119,10 @@ class Course:
             raise ValueError('Incomplete fast_lane.ai header')
         version, count, lap_time, samples = struct.unpack_from('<4i', raw)
         if version != 7 or count < 2 or len(raw) < 16 + 20 * count:
-            raise ValueError('Unsupported Michigan AI reference')
+            raise ValueError('Unsupported course AI reference')
         points = [struct.unpack_from('<3f', raw, 16 + i * 20) for i in range(count)]
         if not all(math.isfinite(v) for p in points for v in p):
-            raise ValueError('Non-finite Michigan reference')
+            raise ValueError('Non-finite course reference')
         self.track_id = config['track_id']
         self.layout_id = config['layout_id']
         self.release = config['track_release_version']
@@ -127,11 +140,13 @@ class Course:
             horizontal = dx * dx + dz * dz
             length = math.sqrt(horizontal + dy * dy)
             if horizontal <= 0 or length > 10:
-                raise ValueError('Invalid Michigan reference spacing')
+                raise ValueError('Invalid course reference spacing')
             self.segments.append((a[0], a[2], dx, dz, horizontal, self.raw_length, length))
             self.raw_length += length
-        self.start = self.gate_station(config['start_gate_xz'])
-        self.finish = self.gate_station(config['finish_gate_xz'])
+        self.start_gate = config['start_gate_xz']
+        self.finish_gate = config['finish_gate_xz']
+        self.start = self.gate_station(self.start_gate)
+        self.finish = self.gate_station(self.finish_gate)
         if not 0 <= self.start < self.finish <= self.raw_length:
             raise ValueError('Invalid start/finish order')
         self.scored_geometry_length = self.finish - self.start

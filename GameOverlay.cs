@@ -10,11 +10,10 @@ internal sealed class GameOverlay : Form
 {
     private readonly Timer timer = new Timer { Interval = 250 };
     private readonly Label state = RecorderTheme.Caption("Recorder off", 10, RecorderTheme.Secondary);
-    private readonly RecorderButton start = new RecorderButton("Start", Symbol.Record, 92, false);
-    private readonly RecorderButton stop = new RecorderButton("Stop", Symbol.Stop, 92, false);
+    private readonly RecorderButton toggle = new RecorderButton("Start recording", Symbol.Record, 174, false);
     private readonly Func<Rectangle?> foreground;
 
-    internal GameOverlay(Action onStart, Action onStop, Func<Rectangle?> foreground = null)
+    internal GameOverlay(Action onToggle, Func<Rectangle?> foreground = null)
     {
         this.foreground = foreground ?? GameBounds;
         FormBorderStyle = FormBorderStyle.None;
@@ -23,16 +22,25 @@ internal sealed class GameOverlay : Form
         TopMost = true;
         BackColor = RecorderTheme.Background;
         Text = "AC Telemetry Recorder overlay";
-        ClientSize = new Size(212, 82);
-        state.SetBounds(6, 4, 200, 29);
+        ClientSize = new Size(348, 96);
+        Padding = new Padding(2);
+        DoubleBuffered = true;
+        state.SetBounds(5, 40, 155, 48);
         state.TextAlign = ContentAlignment.MiddleCenter;
-        start.Location = new Point(10, 36);
-        stop.Location = new Point(110, 36);
-        stop.Enabled = false;
-        start.Click += (s, e) => onStart();
-        stop.Click += (s, e) => onStop();
-        Controls.AddRange(new Control[] { state, start, stop });
+        toggle.Location = new Point(162, 47);
+        toggle.Click += (s, e) => onToggle();
+        Controls.AddRange(new Control[] { new RecorderBanner(), state, toggle });
         timer.Tick += (s, e) => RefreshPosition();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        using (var border = new Pen(RecorderTheme.Edge))
+        {
+            e.Graphics.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+            e.Graphics.DrawLine(border, 1, 36, Width - 2, 36);
+        }
     }
 
     protected override bool ShowWithoutActivation { get { return true; } }
@@ -76,31 +84,30 @@ internal sealed class GameOverlay : Form
         if (!Visible) Show();
     }
 
-    internal void UpdateState(string status, bool canStart, bool canStop)
+    internal void UpdateState(string status, bool active, bool stopping)
     {
-        start.Enabled = canStart;
-        stop.Enabled = canStop;
+        toggle.SetCaptureState(active, stopping);
         string message;
         Color ink = RecorderTheme.Yellow;
-        if (status.StartsWith("Cannot") || status.StartsWith("Recorder stopped.") || status.StartsWith("Check"))
+        if (stopping) message = "Finishing saves";
+        else if (status.StartsWith("Cannot") || status.StartsWith("Recorder stopped.") || status.StartsWith("Check"))
         {
             message = "Check Recorder";
             ink = RecorderTheme.Warning;
         }
-        else if (canStart)
+        else if (!active)
         {
             message = "Recorder off";
             ink = RecorderTheme.Secondary;
         }
-        else if (!canStop) message = "Stopping...";
         else if (status.StartsWith("Recording "))
         {
             message = "●  Recording";
             ink = RecorderTheme.Success;
         }
-        else if (status.StartsWith("Ready")) message = "Armed  ·  Ready";
+        else if (status.StartsWith("Ready")) message = "Ready\nCross start line";
         else if (status.StartsWith("Completed")) message = "Saving run...";
-        else message = "Armed  ·  Waiting";
+        else message = "Waiting for AC";
         state.Text = message;
         state.ForeColor = ink;
     }

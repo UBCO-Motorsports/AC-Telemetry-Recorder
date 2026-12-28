@@ -30,6 +30,9 @@ try {
         $compilerOptions += '/define:DIRECT_PILOT'
         $compilerOptions += "/resource:$(Join-Path $PSScriptRoot 'ubco-motorsports.png'),ubco-motorsports.png"
         $compilerOptions += (Join-Path $PSScriptRoot 'DirectWindow.cs')
+        $compilerOptions += (Join-Path $PSScriptRoot 'RecorderFrame.cs')
+        $compilerOptions += (Join-Path $PSScriptRoot 'RecordingHotkey.cs')
+        $compilerOptions += (Join-Path $PSScriptRoot 'FolderPicker.cs')
         $compilerOptions += (Join-Path $PSScriptRoot 'LiveTelemetry.cs')
         $compilerOptions += (Join-Path $PSScriptRoot 'GameOverlay.cs')
         $compilerOptions += (Join-Path $PSScriptRoot 'RunReview.cs')

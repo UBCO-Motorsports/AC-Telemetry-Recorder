@@ -100,7 +100,7 @@ class PilotTests(unittest.TestCase):
             ]:
                 with self.subTest(corrected=corrected, fault=fault):
                     queue = []
-                    cap = Capture(self.tracks, corrected, lambda rows, why: queue.append((rows, why)))
+                    cap = Capture(self.tracks, on_incomplete=lambda rows, why: queue.append((rows, why)))
                     replay(cap, samples[:90])
                     rows_before = list(cap.rows)
                     cap.observe(replace(samples[90], **fault) if fault else None)
@@ -148,7 +148,50 @@ class PilotTests(unittest.TestCase):
         (path.parent.parent / 'example.kn5').write_bytes(b'changed')
         with self.assertRaisesRegex(ValueError, 'differs'):
             Capture(self.tracks).observe(first)
-        self.assertIsNone(Capture(self.tracks, correct=False).observe(first))
+
+    def test_custom_profiles_apply_only_to_matching_track_and_layout(self):
+        for layout in ('', 'sprint', 'east'):
+            with self.subTest(layout=layout):
+                track = 'club_autox_' + (layout or 'default')
+                path = install_fixture(self.tracks)
+                profile = json.loads(path.read_text())
+                (self.tracks / TRACK_ID).rename(self.tracks / track)
+                folder = self.tracks / track
+                target = folder / 'telemetry' / layout / 'course_profile.json'
+                if layout == 'east':
+                    target = folder / layout / 'telemetry/course_profile.json'
+                if layout:
+                    (folder / 'telemetry/course_profile.json').unlink()
+                target.parent.mkdir(parents=True, exist_ok=True)
+                profile.update(track_id=track, layout_id=layout, reported_length_m=1150,
+                               course_version='1', track_release_version='3.1')
+                target.write_text(json.dumps(profile))
+                samples = [replace(s, track=track, layout=layout) for s in frames(True)]
+                capture = Capture(self.tracks)
+                drive, = replay(capture, samples)
+                meta, _ = encode(drive, 'custom', 0)
+                self.assertEqual((meta['track_id'], meta['layout_id'], meta['course_length_m']),
+                                 (track, layout, 1150))
+                self.assertEqual(meta['lap_time_s'], 64)
+                self.assertEqual(drive.rows[-1].distance, 1150)
+                self.assertIn(track, drive.route.label)
+                self.assertNotIn('Michigan', drive.route.label)
+                # A session change must not leak the last route into the next layout.
+                native, = replay(capture, [replace(s, track=track, layout='unprofiled') for s in frames()])
+                self.assertIsNone(native.route)
+                target.write_text('{"broken":')
+                with self.assertRaises(ValueError):
+                    Capture(self.tracks).observe(samples[0])
+
+    def test_michigan_v02_and_unknown_layout(self):
+        path = install_fixture(self.tracks)
+        profile = json.loads(path.read_text())
+        profile.update(reported_length_m=1124.772, track_release_version='0.2', course_version='2')
+        path.write_text(json.dumps(profile))
+        drive, = replay(Capture(self.tracks), frames(True))
+        self.assertEqual(drive.rows[-1].distance, 1124.772)
+        with self.assertRaisesRegex(ValueError, 'Install the Michigan'):
+            Capture(self.tracks).observe(replace(next(frames(True)), layout='unknown'))
 
     def test_both_gates_required_and_forward_only(self):
         install_fixture(self.tracks)
@@ -156,11 +199,10 @@ class PilotTests(unittest.TestCase):
         for attempt in [samples[3:], samples[:-1], [replace(s, z=6) for s in samples],
                         [replace(s, x=1137.918-s.x) for s in samples]]:
             self.assertFalse(replay(Capture(self.tracks), attempt))
-        self.assertFalse(replay(Capture(self.tracks, False), samples))
 
     def test_native_lap_and_duplicate_packets_without_profile(self):
-        for track, corrected in [('imola', True), (TRACK_ID, False)]:
-            capture = Capture(self.tracks, corrected)
+        for track in ('imola', 'Test Course (2026)'):
+            capture = Capture(self.tracks)
             samples = [replace(s, track=track) for s in frames()]
             drive, = replay(capture, [s for s in samples for _ in range(2)])
             self.assertEqual(len(drive.rows), 321)
@@ -235,7 +277,7 @@ class PilotTests(unittest.TestCase):
 
         with patch.object(stop, 'wait', return_value=False), patch(
                 'direct_exports.os.replace', side_effect=PermissionError('client lock')) as locked:
-            record(self.home, self.home, self.output, True, stop, Reader(), lambda *e: events.append(e))
+            record(self.home, self.home, self.output, stop, Reader(), lambda *e: events.append(e))
         self.assertTrue(locked.called)
         self.assertEqual(len([e for e in events if e[0] == 'saved']), 2)
         self.assertEqual(len([e for e in events if e[0] == 'review']), 1)

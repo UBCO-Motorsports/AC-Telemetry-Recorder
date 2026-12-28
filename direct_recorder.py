@@ -20,11 +20,11 @@ def report(kind, text):
         pass  # A closing window cannot cancel completed exports.
 
 
-def record(home, game, destination, correction, stop, reader=None, notify=report):
+def record(home, game, destination, stop, reader=None, notify=report):
     reader = reader or SharedMemory()
     outbox = Outbox(home, destination)
     writer = Writer(outbox, notify)
-    capture = Capture(game / 'content' / 'tracks', correction, writer.recover)
+    capture = Capture(game / 'content' / 'tracks', on_incomplete=writer.recover)
     live = Live(home)
     previous_status = None
     next_live = 0
@@ -37,7 +37,11 @@ def record(home, game, destination, correction, stop, reader=None, notify=report
             try:
                 frame = reader.sample()
                 previous = capture.previous
+                previous_session = capture.session_id
                 drive = capture.observe(frame)
+                if capture.session_id and capture.session_id != previous_session:
+                    notify('info', ('Gate timing - ' + capture.route.label if capture.route
+                                    else 'Native AC timing - ' + frame.track))
                 if drive:
                     writer.queue.put(drive)
                 if capture.previous is not previous:
@@ -66,7 +70,7 @@ def record(home, game, destination, correction, stop, reader=None, notify=report
 
 
 def main():
-    game, destination, correction = sys.argv[1:]
+    game, destination = sys.argv[1:]
     stop = Event()
 
     def wait_for_stop():
@@ -76,8 +80,7 @@ def main():
             stop.set()
 
     Thread(target=wait_for_stop, daemon=True).start()
-    record(Path(os.environ['MICHIGAN_APP_DIR']), Path(game), Path(destination),
-           correction == 'correct', stop)
+    record(Path(os.environ['MICHIGAN_APP_DIR']), Path(game), Path(destination), stop)
 
 
 if __name__ == '__main__':

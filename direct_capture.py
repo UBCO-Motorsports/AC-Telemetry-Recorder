@@ -1,11 +1,10 @@
-"""State machine for completed AC Practice laps and Michigan gate-to-gate runs."""
+"""State machine for completed AC Practice laps and profiled gate-to-gate runs."""
 from dataclasses import dataclass
-import json
 from math import dist
 import uuid
 
 from ac_memory import Sample
-from michigan_position import TRACK_ID, cross, load_installed_course, unique_fields
+from michigan_position import TRACK_ID, cross, load_installed_course
 
 LIVE, PRACTICE = 2, 0
 MAX_ROWS = 240_000
@@ -51,23 +50,25 @@ class Route:
     finish: Gate
 
     @classmethod
-    def installed(cls, tracks, layout):
-        # The pilot never silently substitutes the bundled legacy profile.
-        if layout:
-            raise ValueError('Select the default Michigan 18 layout or turn off correction.')
-        path = tracks / TRACK_ID / 'telemetry' / 'course_profile.json'
-        if not path.is_file():
-            raise ValueError('Install the Michigan 18 course profile or turn off correction.')
-        data = path.read_bytes()
-        config = json.loads(data.decode('utf-8-sig'), object_pairs_hook=unique_fields)
-        course = load_installed_course(str(tracks), TRACK_ID, layout, {})
-        if data != path.read_bytes():
-            raise ValueError('Course profile changed. Restart recording.')
-        expected = {'1': (1137.918, '0.1'), '2': (1124.772, '0.2')}.get(course.version)
-        if expected and (abs(course.length - expected[0]) >= .001 or course.release != expected[1]):
-            raise ValueError('Inconsistent Michigan release, version or distance scale.')
-        return cls(course, Gate.from_profile(course, config['start_gate_xz'], course.start),
-                   Gate.from_profile(course, config['finish_gate_xz'], course.finish))
+    def installed(cls, tracks, track, layout):
+        # Only an absent, optional profile selects native timing. A bad file must fail visibly.
+        michigan = track.lower() == TRACK_ID
+        course = load_installed_course(str(tracks), track, layout, legacy=None, allow_missing=not michigan)
+        if course is None:
+            return None
+        if michigan and not layout:
+            expected = {'1': (1137.918, '0.1'), '2': (1124.772, '0.2')}.get(course.version)
+            if expected and (abs(course.length - expected[0]) >= .001 or course.release != expected[1]):
+                raise ValueError('Inconsistent Michigan release, version or distance scale.')
+        return cls(course, Gate.from_profile(course, course.start_gate, course.start),
+                   Gate.from_profile(course, course.finish_gate, course.finish))
+
+    @property
+    def label(self):
+        course = self.course
+        name = 'Michigan 18' if course.track_id == TRACK_ID else course.track_id
+        layout = ' / ' + course.layout_id if course.layout_id else ''
+        return name + layout + ' v' + course.release
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,8 +89,8 @@ class Drive:
 
 
 class Capture:
-    def __init__(self, tracks, correct=True, on_incomplete=None):
-        self.tracks, self.correct = tracks, correct
+    def __init__(self, tracks, *, on_incomplete=None):
+        self.tracks = tracks
         self.on_incomplete = on_incomplete
         self.rows = []
         self.reset('Waiting for Assetto Corsa Practice')
@@ -118,8 +119,7 @@ class Capture:
         self.next_eighth = 0
 
     def connect(self, frame):
-        if self.correct and frame.track == TRACK_ID:
-            self.route = Route.installed(self.tracks, frame.layout)
+        self.route = Route.installed(self.tracks, frame.track, frame.layout)
         self.session_id = uuid.uuid4().hex
         self.previous = frame
         self.status = 'Waiting for advancing telemetry'
@@ -146,7 +146,7 @@ class Capture:
         self.previous = frame
         if frame.in_pit:
             self.interrupt('Car returned to the pits.')
-            self.status = 'Ready - leave the pits and cross the start line'
+            self.status = 'Ready - cross start line'
             return None
         if (frame.laps < 0 or frame.tick_ns <= prev.tick_ns
                 or dist((prev.x, prev.y, prev.z), (frame.x, frame.y, frame.z)) >
@@ -159,7 +159,7 @@ class Capture:
             self.reset('Attempt too long. Waiting for a new start.', 'Run reached the recording limit.')
             return None
         if self.route:
-            return self.michigan(prev, frame)
+            return self.gated(prev, frame)
         return self.circuit(prev, frame)
 
     def advance(self, fraction):
@@ -181,18 +181,18 @@ class Capture:
         self.status = 'Completed. Saving recording...'
         return drive
 
-    def michigan(self, prev, frame):
+    def gated(self, prev, frame):
         route = self.route
         course = route.course
         fraction = course.normalized(frame.x, frame.y, frame.z)
         if not self.rows:
-            self.status = 'Ready - Michigan 18 v' + course.release + ' - cross the start gate'
+            self.status = 'Ready - cross start line'
             start = route.start.crossing(prev, frame)
             if start is not None and fraction < .05 and not prev.in_pit:
                 self.start_ns = start
                 self.rows.append(Row(frame, 0.0, 0.0))
                 self.advance(0.0)
-                self.status = 'Recording Michigan 18 v' + course.release
+                self.status = 'Recording ' + route.label
             return None
         finish = route.finish.crossing(prev, frame)
         # AC can count the lap before the sampled car centre reaches the gate.
@@ -211,9 +211,9 @@ class Capture:
             return None
         if not self.advance(fraction):
             return None
-        self.status = 'Recording Michigan 18 v' + course.release
+        self.status = 'Recording ' + route.label
         if self.finish_deadline is not None:
-            self.status = 'Recording - waiting for Michigan finish gate'
+            self.status = 'Recording - waiting for finish gate'
         if finish is not None and self.next_eighth == 8 and fraction >= .95:
             self.rows.append(Row(frame, (finish - self.start_ns) / 1e9, course.length))
             return self.complete(finish)
@@ -240,7 +240,7 @@ class Capture:
             self.status = 'Waiting for valid native lap data'
             return completed
         if not self.rows:
-            self.status = 'Ready - ' + frame.track + ' - waiting for native lap start'
+            self.status = 'Ready - cross start line'
             if frame.current_ms > 1000 or frame.spline > .05:
                 return completed
             self.start_ns = frame.tick_ns

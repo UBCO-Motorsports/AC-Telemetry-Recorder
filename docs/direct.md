@@ -4,14 +4,23 @@
 
 Use **AC-Telemetry-Recorder-Pilot.exe** on 64-bit Windows with Assetto Corsa in **Practice**. The pilot includes its own Python runtime. It does not install a game plugin or require Telemetry Tool, Java or a network connection. Close any other Recorder window first.
 
-1. Choose your **Game folder** (the folder containing `content\tracks`) and **Recordings** folder. The first launch uses existing Recorder paths if available. Subsequent choices are kept separately in `direct-settings.json` under `%LOCALAPPDATA%\UBCO Motorsports\Michigan Telemetry`.
-2. For Michigan 18, leave correction checked and use the default layout with an installed course profile. For a circuit such as Imola, the Recorder always uses the game's lap timing. Unchecking correction forces native timing for every track. On an open course, native timing may include the return loop or never count a lap.
-3. Click **Start recording** before crossing the start line. Wait for **Ready** or **Recording**. Leave the pits and drive a full run. On a circuit, finish the out-lap and then drive a timed lap. Avoid pausing, resetting or returning to pits during the attempt.
-4. Wait for **Saved** and the file path. The activity log shows the full name. **Open recordings** opens that folder. Keep each CSV alongside the matching JSON. Select this folder manually in the Viewer if it opens the legacy folder.
-5. After **Saved**, choose **Open in Telemetry Viewer** to open the installed [AC Telemetry Viewer](https://github.com/UBCO-Motorsports/AC-Telemetry-Viewer). It reuses the Recorder folder and shows the newest completed run. If the Viewer is already open, the button focuses its window and refreshes the run. The button stays disabled until a complete run is saved. If the Viewer is missing or cannot launch, the Recorder explains how to recover and keeps the saved run, the recording controls and **Open recordings** available.
-6. **Stop** ends the attempt and finishes queued saves. If a save is pending, restore folder access and start again with the same destination. If the local disk is full, free space and let the Recorder finish before closing Windows.
+1. Use **Browse** to choose your **Game folder** (the one containing `content\tracks`) and **Recordings** folder. Both Windows folder pickers support search and pasting a path. The first launch uses existing Recorder paths if available. Later choices are stored in `direct-settings.json` under `%LOCALAPPDATA%\UBCO Motorsports\Michigan Telemetry`.
+2. Click the yellow **Start recording** button before the line. It turns red and changes to **Stop recording**. Check **Session activity** for the timing method. The Recorder selects it for the active track and layout each time it connects. Older manual timing preferences are ignored.
+3. When you see **Ready – cross start line**, leave the pits and drive through the start. **Recording** means the timed attempt is underway. On a circuit, finish the out-lap and then drive a timed lap. Avoid pausing, resetting or returning to the pits during the attempt.
+4. Wait for **Saved** and the file path. **Open recordings** opens the folder. Keep each CSV alongside the matching JSON. Launch the Viewer separately and select that folder if needed.
+5. **Stop recording** ends the session and finishes queued saves. If a save is pending, restore folder access and start again with the same destination. If the local disk is full, free space and let the Recorder finish before closing Windows.
 
-The optional Viewer button uses `%LOCALAPPDATA%\Programs\AC Telemetry Viewer\AC Telemetry Viewer.exe`, the entry point created by the Viewer installer. The Viewer remains independently installable, updatable and removable.
+| Installed course | Automatic timing |
+| --- | --- |
+| Michigan 18 or another layout with a valid [course profile](#adding-an-autocross-course) | Interpolate the start and finish gate crossings and use the profile's distance scale. |
+| Ordinary circuit such as Imola without a matching profile | Use AC's lap counter and last-lap time. |
+| Missing Michigan profile, or a damaged, mismatched or ambiguous profile | Show a warning and wait for a valid installation. Check the game folder, layout and track files. |
+
+### Optional recording hotkey
+
+The shortcut starts unset. Click **Set hotkey** and press a function key (except F12) or hold Ctrl or Alt with a letter, number or Space. Shift can be added. Press Esc to cancel or **Clear** to remove the saved shortcut. Choose a combination you do not use for driving or other apps.
+
+While the Recorder is open, the shortcut works globally, including when minimized or when the overlay is hidden. Each press toggles the same control as the window and overlay. If Windows reserves the combination, check **Session activity** and try another. A saved shortcut marked **busy** is inactive.
 
 ### Reading the dashboard
 
@@ -27,19 +36,44 @@ Leave the Recorder open or minimized. **Show in-game overlay** is on by default 
 
 ![Recorder controls during a simulated run](overlay-preview.png)
 
-The overlay follows the upper-right corner of the active Assetto Corsa driving window. **Start** and **Stop** use the same controls as the main window. **Armed** means the Recorder is waiting for Practice telemetry or the start line. **Recording** means a run is in progress. Check the main window for save confirmation or errors.
+The bordered overlay follows the upper-right corner of the active Assetto Corsa driving window. Its button switches between **Start recording** and **Stop recording**. **Ready / Cross start line** means the Recorder is waiting for the start. **Recording** means it is collecting a timed run. Check the main window for save confirmation or errors.
 
 Use windowed or borderless mode if the overlay is hidden in exclusive fullscreen. It is a separate Windows window that hides when you switch apps. It does not install anything into Assetto Corsa.
 
 ### Incomplete attempts
 
-If a run ends early, the Recorder asks **Keep this run?** and explains why. Common reasons include returning to the pits, resetting the timer, losing telemetry, missing a gate or stopping before the finish. Review attempts in the main window when convenient. Each decision applies to one run.
+If a run ends early, the Recorder asks **Keep this run?** and explains why. Common reasons include returning to the pits, resetting the timer, losing telemetry, missing a gate or stopping before the finish. Review attempts in the main window when convenient. **1 pending** means one run is waiting for your decision, including the one shown. Each decision applies to one run.
 
 - **Keep run** saves the captured samples as a `*.partial.csv` under **Incomplete** in that run’s recordings folder. The activity log shows the path. These samples have no verified final time and stay out of the completed lap list.
 - **Discard** removes that pending attempt. Completed runs and previously kept files are unaffected.
 - Leaving the prompt unanswered keeps the run pending, even across a restart. The next attempt can start while you decide. If a save fails, restore access to the original folder and choose **Keep run** again.
 
 The Recorder stores pending decisions under `%LOCALAPPDATA%\UBCO Motorsports\Michigan Telemetry\direct-review`. Each `.review` file contains a JSON header followed by the original CSV. There is no automatic expiry. A stop before data collection starts has no samples to review. A power loss before the pending file is written can still lose an attempt.
+
+## Adding an autocross course
+
+A track author can ship a schema 1 `course_profile.json` with an open, forward course. The Recorder reads the file directly from the installed map. No per-track code or driver setting is required. See [the synthetic profile generator](../make_examples.py) and [tests for custom layouts](../test_direct_capture.py).
+
+Use the exact track and layout IDs reported by AC. Under `content/tracks/<track_id>/`, install **one** profile for each configured layout.
+
+- Default layout, with `layout_id` set to `""` — `telemetry/course_profile.json`
+- Named layout — `telemetry/<layout_id>/course_profile.json` or `<layout_id>/telemetry/course_profile.json`
+
+A named layout never inherits the default profile. An unprofiled custom map uses native timing, which may include a return loop or fail to count a lap on an open course. Confirm **Gate timing** in the log before collecting data.
+
+| Required JSON field | Value |
+| --- | --- |
+| `schema_version` | Integer `1` |
+| `track_id`, `layout_id` | Exact AC IDs as strings |
+| `track_release_version`, `course_version` | Release string such as `"1.0"` or `"1.0.1"` and a nonempty course revision string such as `"1"` |
+| `start_gate_xz`, `finish_gate_xz` | Two distinct world X/Z endpoints per gate, in metres, shaped like `[[0,-5],[0,5]]`. Use actual map coordinates. The AI line must cross each segment once, start first. |
+| `reported_length_m`, `distance_basis`, `gate_source` | Positive numeric distance and two nonempty strings documenting how the distance and gates were determined |
+| `ai_path` | Track-relative path such as `ai/fast_lane.ai` or `sprint/ai/fast_lane.ai`. Version 7 AI line, distinct horizontal points, maximum spacing 10 m. |
+| `timing_file_sha256` | Object mapping the AI path and at least one timing model `.kn5` path to their lowercase SHA-256 hashes. All paths use forward slashes relative to the track root. |
+
+From the track root, use `(Get-FileHash -Algorithm SHA256 -LiteralPath .\ai\fast_lane.ai).Hash.ToLowerInvariant()` in PowerShell. Repeat for each asset. Update hashes and release information when timing files change.
+
+Test each layout independently in Practice. Check the logged course and release, drive through both gates, and compare exported time and distance against an independent reference. Try a missed gate and verify that it produces no completed run. Keep the raw exports and document the versions and observed differences. A valid profile alone does not verify the track geometry.
 
 ## Build and repeat the checks
 
@@ -59,13 +93,15 @@ The build prints the SHA-256 of the unsigned executable. Omitting `-Direct` buil
 
 The local installation identified AC 1.16.4 x64, Michigan 18 v0.1 (course 1, default layout) and stock `imola` (default layout, no separate release identified). The installed Michigan profile and pinned timing assets passed validation. A simulated pass along its reference line produced 4,001 rows over 80 simulated seconds. Windows tests used isolated named mappings and simulated signals. The executable was exercised with no game running and the packaged backend replayed both fixtures.
 
-**Pending before sign-off** — test on a Windows PC without Telemetry Tool installed. Keep each genuine pair and record AC and shared-memory versions, track release or unknown, layout, car, Recorder build hash and observed timing differences.
+On 2026-12-28 a stationary Michigan 18 v0.1 Practice session selected gate timing automatically, displayed zero speed and reached **Ready - cross start line**. A temporary Ctrl+Shift+F9 shortcut started and stopped capture and was cleared. This check used build SHA-256 `36DB7910AF2839CD69E12E7A116B4A375AE5EE4383153AAB909862A0BB7A4033`. The subsequent borderless build, `534E6A0F19DDFBC4BD4080BAF224B86EC2C39756ABED3ECCD83ABB5C354E7AE9`, passed the isolated start, stop and close checks. The desktop window remained borderless after dismissing the searchable folder picker. Overlay placement and controls were tested with a simulated game window. No full lap was driven for these checks.
 
-- [ ] Start Practice on Michigan 18. Check identity, zero and moving speed, pedal direction and units against AC. With correction on, cross both gates, restart the session promptly, and verify one matching pair with the installed version and full reported length. Compare to independent gate timing.
-- [ ] Disable correction and verify the Recorder uses native timing. Drive a full counted Practice lap at Imola without a Michigan profile. Compare the exported duration and lap number with AC's last-lap display.
+**Pending before sign-off** - test on a Windows PC without Telemetry Tool installed. Keep each genuine pair and record AC and shared-memory versions, track release or unknown, layout, car, Recorder build hash and observed timing differences.
+
+- [ ] Start Practice on Michigan 18. Check identity, zero and moving speed, pedal direction and units against AC. Confirm **Gate timing** in the log. Cross both gates, restart the session promptly, and verify one matching pair with the installed version and full reported length. Compare to independent gate timing.
+- [ ] Switch to Imola and verify **Native AC timing** in the log. Drive a full counted Practice lap. Compare the exported duration and lap number with AC's last-lap display.
 - [ ] Stop mid-run, reset and start again. Confirm the recordings folder contains no partial or duplicate files. Temporarily make the destination unavailable after starting, restore it and verify a completed save recovers once.
 - [ ] Read, close and reopen the snapshot during a drive. Verify fresh timestamps, uninterrupted saving and the final stopped or stale state. Open both real pairs in the Viewer.
-- [ ] With the Recorder minimized, check the overlay in windowed and borderless Practice. Start before the line, check the change from Armed to Recording, then Stop mid-run. Check steering focus, switch apps, return to the game and disable the overlay.
+- [ ] With the Recorder minimized, check the overlay in windowed and borderless Practice. Start before the line, check the change from Ready to Recording, then stop mid-run. Repeat with a hotkey and clear it afterward. Check steering focus, switch apps, return to the game and disable the overlay.
 - [ ] Interrupt two test attempts. Verify the reasons, keep one and discard the other. Restart with an unanswered prompt and check that it returns. Confirm that completed laps alone appear in the Viewer.
 
 ## Data source and boundaries
@@ -79,9 +115,9 @@ The local installation identified AC 1.16.4 x64, Michigan 18 v0.1 (course 1, def
 | acpmf_graphics | 248 normalizedCarPosition, 252 carCoordinates | Raw spline fraction and world X, Y, Z in metres |
 | acpmf_physics | 0 packetId, 4 gas, 8 brake, 28 speedKmh | Counter, two pedal fractions from 0 to 1, km/h |
 
-The Recorder polls at up to 60 Hz. It rechecks both packet IDs and accepts advancing samples. Pages can update at different times. Do not assume simultaneous acquisition or a fixed sample interval. The session ID is a Recorder-generated UUID. Lost feeds, non-live states, changed identities, counter regressions and gaps over 750 ms break continuity. Pit entry, implausible position jumps, large reversals, skipped eighths and unexpected clock resets invalidate attempts. After all eight divisions, a native clock reset or lap increment within the last 5 m of the Michigan reference line allows up to one second for a forward finish crossing. A second timing change cannot extend the window. The gate crossing still determines the time. Attempts are limited to 240,000 rows. These are capture checks, not track-limit rulings.
+The Recorder polls at up to 60 Hz. It rechecks both packet IDs and accepts advancing samples. Pages can update at different times. Do not assume simultaneous acquisition or a fixed sample interval. The session ID is a Recorder-generated UUID. Lost feeds, non-live states, changed identities, counter regressions and gaps over 750 ms break continuity. Pit entry, implausible position jumps, large reversals, skipped eighths and unexpected clock resets invalidate attempts. After all eight divisions, a native clock reset or lap increment within the last 5 m of the profiled reference line allows up to one second for a forward finish crossing. A second timing change cannot extend the window. The gate crossing still determines the time. Attempts are limited to 240,000 rows. These are capture checks, not track-limit rulings.
 
-- **Michigan** uses [the installed profile reader](../michigan_position.py) for `michigan18_complete/telemetry/course_profile.json`. It checks IDs, schema, AI line and timing model hashes. No bundled fallback is used. Forward crossings of both finite X/Z gates bound the run. Interpolate the crossing times between adjacent monotonic samples. Project X/Z onto the nearest AI segment, clip progress between the gates and scale it to the profile's reported length. Course 1 uses 1,137.918 m for v0.1. Course 2 uses 1,124.772 m for v0.2. The return loop is excluded. Gate timing measures real elapsed time at normal game speed.
+- **Gate timing** uses [the installed profile reader](../michigan_position.py) for the active track and layout. It checks IDs, schema, AI line and timing model hashes. No bundled fallback is used. Forward crossings of both finite X/Z gates bound the run. Interpolate the crossing times between adjacent monotonic samples. Project X/Z onto the nearest AI segment, clip progress between the gates and scale it to the profile's reported length. On Michigan 18, course 1 uses 1,137.918 m for v0.1. Course 2 uses 1,124.772 m for v0.2. The return loop is excluded. Gate timing measures real elapsed time at normal game speed.
 - **Native** requires a start within the first second and 5% of the lap, ordered progress through all eight divisions, a wrap from the last 5% to the first 5%, one added lap and a positive last-lap time consistent with the preceding clock. The finish row uses AC's last-lap time. That packet can also start the next lap. No metric distance is inferred from a normalized spline.
 
 ## Export contract
@@ -95,7 +131,7 @@ The Recorder polls at up to 60 Hz. It rechecks both packet IDs and accepts advan
 | current_ms, last_ms, completed_laps, spline_raw | Raw clocks, counter and normalized position |
 | speed_kmh, x_m, y_m, z_m, gas_raw, brake_raw | Raw speed, world position and pedal inputs |
 | throttle_pct, brake_pct | Raw fractions multiplied by 100 |
-| elapsed_s, distance_m | Seconds from the selected timing basis and corrected metres, blank for native distance. Michigan endpoint values represent the crossings. Raw columns retain the first observed sample at or after each crossing. |
+| elapsed_s, distance_m | Seconds from the selected timing basis and corrected metres, blank for native distance. Gate-timed endpoint values represent the crossings. Raw columns retain the first observed sample at or after each crossing. |
 
 JSON uses `format = ac-standalone`, `schema_version = 1`, `completed = true`, `synthetic`, `csv`, `csv_sha256`, `sample_count` and `saved_at_utc` (UTC at staging). Identity fields include game and shared-memory versions, track and layout IDs, car, session type and ID, run number and native lap number. `lap_time_s` and `lap_boundaries_s` describe the relative time interval. `boundary_ticks_ns` gives interpolated gate ticks or the first and last acquisition ticks for native laps. `timing_basis` and `course_source` identify the method. Unavailable release, course version, profile token, length, direction and lap number are null. See the [Michigan](../examples/synthetic-michigan18.json) and [native](../examples/synthetic-imola.json) sidecars.
 

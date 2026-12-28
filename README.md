@@ -1,6 +1,6 @@
 # AC Telemetry Recorder
 
-The [direct capture pilot](docs/direct.md) records Practice runs on Windows from Assetto Corsa shared memory. It runs without Telemetry Tool and supports Michigan 18 gate timing and native circuit laps. See the [driver guide, build steps and test checklist](docs/direct.md) and [synthetic sample exports](examples/). Clean-PC driving checks are still pending.
+The [direct capture pilot](docs/direct.md) records Practice runs on Windows from Assetto Corsa shared memory. It runs without Telemetry Tool and automatically selects gate timing for [profiled autocross courses](docs/direct.md#adding-an-autocross-course) such as Michigan 18 and native AC timing for ordinary circuits. See the [driver guide, build steps and test checklist](docs/direct.md) and [synthetic sample exports](examples/). Clean-PC driving checks are still pending.
 
 ![Direct capture with simulated telemetry](docs/recorder-preview.png)
 

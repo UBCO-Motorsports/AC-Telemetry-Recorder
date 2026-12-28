@@ -6,75 +6,71 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
-internal sealed class DirectWindow : Form
+internal sealed class DirectWindow : RecorderFrame
 {
     private readonly TextBox game = new TextBox(), output = new TextBox(), log = new TextBox();
-    private readonly Button start = new RecorderButton("Start recording", Symbol.Record, 176);
-    private readonly Button stop = new RecorderButton("Stop", Symbol.Stop, 94);
+    private readonly RecorderButton toggle = new RecorderButton("Start recording", Symbol.Record, 188);
     private readonly Button open = new RecorderButton("Open recordings", Symbol.Folder, 188);
-    private readonly Button viewer = new RecorderButton("Open in Telemetry Viewer", Symbol.Viewer, 248);
-    private readonly CheckBox correction = new CheckBox();
+    private readonly RecordingHotkey hotkey;
+    private readonly Button clear = new RecorderButton("Clear", Symbol.None, 74) { AccessibleName = "Clear recording hotkey" };
     private readonly CheckBox showOverlay = new CheckBox { Text = "Show in-game overlay", Checked = true };
     private readonly GameOverlay overlay;
     private readonly RunReview review;
-    private readonly Label timing = new Label { Visible = false, ForeColor = RecorderTheme.Secondary,
-        TextAlign = ContentAlignment.MiddleLeft };
     private readonly Label status = RecorderTheme.Caption("Stopped", 14, Color.White);
     private readonly Label saved = new Label { AutoEllipsis = true, UseMnemonic = false };
     private readonly Label count = RecorderTheme.Caption("0", 15, Color.White);
     private readonly Label lastTime = RecorderTheme.Caption("\u2014", 15, RecorderTheme.Yellow);
-    private readonly Panel options = new Panel { Height = 138, Dock = DockStyle.Top };
+    private readonly Panel options = new Panel { Height = 146, Dock = DockStyle.Top };
     private readonly LiveTelemetry live = new LiveTelemetry();
     private readonly string preferences = Path.Combine(Program.Home, "direct-settings.json");
     private int runs;
     private Process process;
-    private bool closing;
+    private bool closing, active, stopping;
 
-    internal DirectWindow()
+    internal DirectWindow() : this(new RecordingHotkey()) { }
+
+    internal DirectWindow(RecordingHotkey hotkey)
     {
+        this.hotkey = hotkey;
         SuspendLayout();
         Text = Program.AppName;
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Segoe UI", 10);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(864, 650);
-        MinimumSize = SizeFromClientSize(new Size(792, 580));
+        ClientSize = new Size(864, 662);
+        MinimumSize = SizeFromClientSize(new Size(792, 592));
         RecorderTheme.Apply(this);
         BuildSettings();
-        overlay = new GameOverlay(async () => await StartCapture(), RequestStop);
+        overlay = new GameOverlay(ToggleCapture);
         review = new RunReview(Note);
         review.Finished += () => { if (closing && process == null) Close(); };
         review.VisibleChanged += (s, e) =>
         {
-            if (Visible) MinimumSize = SizeFromClientSize(new Size(792, review.Visible ? 638 : 580));
+            if (Visible) MinimumSize = SizeFromClientSize(new Size(792, review.Visible ? 650 : 592));
         };
         // WinForms docks the last child first. The activity log takes all remaining space.
         Controls.AddRange(new Control[] {
             Activity(), RecorderTheme.Section("Session activity"), live, RecorderTheme.Section("Live telemetry"),
-            options, RecorderTheme.Section("Recording settings"), review, Summary(), Toolbar(), new RecorderBanner()
+            options, RecorderTheme.Section("Recording settings"), review, Summary(), Toolbar(), new RecorderBanner(this)
         });
         ResumeLayout(true);
 
-        viewer.Enabled = stop.Enabled = false;
         status.TextChanged += (s, e) => SyncOverlay();
-        start.EnabledChanged += (s, e) => SyncOverlay();
-        stop.EnabledChanged += (s, e) => SyncOverlay();
-        start.Click += async (sender, args) => await StartCapture();
-        stop.Click += (sender, args) => RequestStop();
+        toggle.Click += (sender, args) => ToggleCapture();
+        hotkey.Toggle += ToggleCapture;
+        hotkey.Warning += Note;
+        hotkey.Changed += () =>
+        {
+            clear.Enabled = hotkey.Preference.Length != 0;
+            SaveOptions();
+        };
+        clear.Click += (s, e) => hotkey.Assign(Keys.None);
         open.Click += (sender, args) =>
         {
             try { Process.Start(new ProcessStartInfo(OutputFolder()) { UseShellExecute = true }); }
             catch (Exception error) { Note(error.Message); }
         };
-        viewer.Click += (sender, args) =>
-        {
-            try { Program.OpenViewer(); }
-            catch (Exception error)
-            {
-                Note(error.Message);
-                MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
-        };
+        string savedHotkey = "";
         game.Text = Directory.Exists(@"C:\Games\Assetto Corsa") ? @"C:\Games\Assetto Corsa" : "";
         output.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                                    "Michigan Telemetry Recordings");
@@ -86,8 +82,8 @@ internal sealed class DirectWindow : Form
                 var paths = Program.Paths(File.ReadAllText(source));
                 if (paths.ContainsKey("game")) game.Text = paths["game"];
                 if (paths.ContainsKey("recordings_dir")) output.Text = paths["recordings_dir"];
-                if (source == preferences && paths.ContainsKey("mode"))
-                    correction.Checked = paths["mode"] == "correct";
+                if (source == preferences && paths.ContainsKey("hotkey"))
+                    savedHotkey = paths["hotkey"];
                 if (source == preferences && paths.ContainsKey("overlay"))
                     showOverlay.Checked = paths["overlay"] != "off";
             }
@@ -96,12 +92,13 @@ internal sealed class DirectWindow : Form
         showOverlay.CheckedChanged += (s, e) =>
         {
             overlay.EnableOverlay(showOverlay.Checked);
-            try { SavePreferences(output.Text.Trim()); }
-            catch (Exception error) { Note("Could not save overlay preference. " + error.Message); }
+            SaveOptions();
         };
         Shown += (s, e) =>
         {
             review.Restore();
+            hotkey.Restore(savedHotkey);
+            clear.Enabled = hotkey.Preference.Length != 0;
             SyncOverlay();
             overlay.EnableOverlay(showOverlay.Checked);
         };
@@ -109,13 +106,19 @@ internal sealed class DirectWindow : Form
 
     private void SyncOverlay()
     {
-        overlay.UpdateState(status.Text, start.Enabled, stop.Enabled);
+        overlay.UpdateState(status.Text, active, stopping);
+    }
+
+    private void SaveOptions()
+    {
+        try { SavePreferences(output.Text.Trim()); }
+        catch (Exception error) { Note("Could not save settings. " + error.Message); }
     }
 
     private void SavePreferences(string destination)
     {
         var config = new { game = game.Text.Trim(), recordings_dir = destination,
-            mode = correction.Checked ? "correct" : "native", overlay = showOverlay.Checked ? "on" : "off" };
+            hotkey = hotkey.Preference, overlay = showOverlay.Checked ? "on" : "off" };
         File.WriteAllText(preferences, new JavaScriptSerializer().Serialize(config));
     }
 
@@ -129,7 +132,7 @@ internal sealed class DirectWindow : Form
     {
         var bar = new Panel { Dock = DockStyle.Top, Height = 60, BackColor = RecorderTheme.Toolbar, TabIndex = 0 };
         var actions = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false };
-        foreach (var button in new[] { start, stop, open, viewer })
+        foreach (var button in new[] { toggle, open })
         {
             button.Margin = new Padding(5, 0, 5, 0);
             actions.Controls.Add(button);
@@ -208,15 +211,17 @@ internal sealed class DirectWindow : Form
         options.TabIndex = 1;
         AddFolder("Game folder", game, 12);
         AddFolder("Recordings", output, 56);
-        correction.SetBounds(148, 98, options.Width - 388, 30);
-        correction.Anchor |= AnchorStyles.Right;
-        correction.Text = "Michigan 18 gate timing and distance";
-        showOverlay.SetBounds(options.Width - 228, 98, 212, 30);
+        var label = RecorderTheme.Caption("Record hotkey", 10, Color.White);
+        label.SetBounds(16, 100, 128, 34);
+        hotkey.SetBounds(148, 100, 174, 34);
+        clear.SetBounds(332, 100, 74, 34);
+        clear.Enabled = false;
+        var hint = new Label { ForeColor = RecorderTheme.Secondary, Text = "F-key or Ctrl/Alt + key",
+            TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 9) };
+        hint.SetBounds(418, 100, 145, 34);
+        showOverlay.SetBounds(options.Width - 206, 100, 190, 34);
         showOverlay.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        correction.Checked = true;
-        timing.Bounds = correction.Bounds;
-        timing.Anchor = correction.Anchor;
-        options.Controls.AddRange(new Control[] { correction, timing, showOverlay });
+        options.Controls.AddRange(new Control[] { label, hotkey, clear, hint, showOverlay });
     }
 
     private void SetRecording(bool active)
@@ -225,12 +230,11 @@ internal sealed class DirectWindow : Form
         game.ReadOnly = output.ReadOnly = active;
         game.ForeColor = output.ForeColor = active ? RecorderTheme.Secondary : Color.White;
         foreach (Control control in options.Controls)
-            if (control is Button) control.Enabled = !active;
-        correction.Visible = !active;
-        timing.Text = correction.Checked ? "Michigan 18 profile enabled where available" : "Using native Assetto Corsa timing";
-        timing.Visible = active;
-        start.Enabled = !active;
-        stop.Enabled = active;
+            if (control is RecorderButton && control != clear) control.Enabled = !active;
+        this.active = active;
+        stopping = false;
+        toggle.SetCaptureState(active, false);
+        SyncOverlay();
     }
 
     private void AddFolder(string name, TextBox field, int top)
@@ -255,8 +259,12 @@ internal sealed class DirectWindow : Form
         browse.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         browse.Click += (sender, args) =>
         {
-            using (var picker = new FolderBrowserDialog { Description = name, SelectedPath = field.Text })
-                if (picker.ShowDialog(this) == DialogResult.OK) field.Text = picker.SelectedPath;
+            try
+            {
+                string selected = FolderPicker.Choose(this, "Choose " + name.ToLowerInvariant(), field.Text);
+                if (selected != null) { field.Text = selected; SaveOptions(); }
+            }
+            catch (Exception error) { Note("Cannot open folder picker. " + error.Message); }
         };
         options.Controls.AddRange(new Control[] { label, border, browse });
     }
@@ -294,12 +302,11 @@ internal sealed class DirectWindow : Form
                     lastTime.Text = split > 0 ? text.Substring(0, split) : "\u2014";
                     saved.Text = "Saved: " + (split > 0 ? text.Substring(split + separator.Length) : text);
                     saved.ForeColor = RecorderTheme.Success;
-                    viewer.Enabled = true;
                     Note("Saved: " + text);
                 }
                 else
                 {
-                    if (item["event"] == "status" && stop.Enabled) status.Text = text;
+                    if (item["event"] == "status" && active && !stopping) status.Text = text;
                     if (item["event"] == "error")
                     {
                         saved.ForeColor = RecorderTheme.Warning;
@@ -312,15 +319,21 @@ internal sealed class DirectWindow : Form
         }));
     }
 
+    private async void ToggleCapture()
+    {
+        if (closing || stopping || !Enabled) return;
+        if (active) RequestStop();
+        else await StartCapture();
+    }
+
     private async Task StartCapture()
     {
         if (closing || process != null) return;
         try
         {
             string destination = OutputFolder();
-            string mode = correction.Checked ? "correct" : "native";
             string root = game.Text.Trim();
-            if (correction.Checked && root.Length > 0 && !Directory.Exists(Path.Combine(root, "content", "tracks")))
+            if (root.Length == 0 || !Directory.Exists(Path.Combine(root, "content", "tracks")))
                 throw new ArgumentException("Select the Assetto Corsa folder containing content\\tracks.");
             SavePreferences(destination);
             status.Text = "Connecting to Assetto Corsa...";
@@ -329,8 +342,7 @@ internal sealed class DirectWindow : Form
             runs = 0;
             count.Text = "0";
             lastTime.Text = "\u2014";
-            viewer.Enabled = false;
-            process = Program.Backend(Receive, Receive, root, destination, mode);
+            process = Program.Backend(Receive, Receive, root, destination);
             SetRecording(true);
             live.Start();
             await Task.Run(() => process.WaitForExit());
@@ -353,9 +365,11 @@ internal sealed class DirectWindow : Form
 
     private void RequestStop()
     {
-        if (!stop.Enabled || process == null) return;
+        if (stopping || process == null) return;
+        stopping = true;
+        toggle.SetCaptureState(true, true);
         status.Text = "Stopping and finishing pending saves...";
-        stop.Enabled = false;
+        SyncOverlay();
         live.Stop();
         try { process.StandardInput.Close(); }
         catch (IOException error) { Note(error.Message); }

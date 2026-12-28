@@ -44,25 +44,28 @@ internal static class DirectWindowTests
         Check(GameOverlay.IsGame("ACS") && GameOverlay.IsGame("acs_x86"), "Game not recognized.");
         Check(!GameOverlay.IsGame("acShowroom") && !GameOverlay.IsGame("explorer"), "Overlay leaked.");
         Rectangle? game = new Rectangle(-1920, 100, 1600, 900);
-        int starts = 0, stops = 0;
-        using (var bar = new GameOverlay(() => starts++, () => stops++, () => game) { Opacity = 0 })
+        int clicks = 0;
+        using (var bar = new GameOverlay(() => clicks++, () => game) { Opacity = 0 })
         {
             bar.EnableOverlay(true);
             Check(bar.Visible && bar.Right == game.Value.Right - 16 && bar.Top == 116, "Wrong game corner.");
-            var start = bar.Controls.OfType<Button>().Single(b => b.Text == "Start");
-            var stop = bar.Controls.OfType<Button>().Single(b => b.Text == "Stop");
+            var action = bar.Controls.OfType<Button>().Single();
+            Check(bar.Controls.OfType<RecorderBanner>().Single().Controls.Count == 0, "Expected compact banner.");
             var state = bar.Controls.OfType<Label>().Single();
             var click = typeof(Button).GetMethod("OnClick", Members);
-            Check(start.Enabled && !stop.Enabled && !start.CanSelect, "Overlay took keyboard focus.");
-            click.Invoke(start, new object[] { EventArgs.Empty });
-            bar.UpdateState("Ready - cross start gate", false, true);
-            Check(state.Text.Contains("Ready") && !start.Enabled && stop.Enabled, "Ready looked like recording.");
-            bar.UpdateState("Recording Michigan 18", false, true);
+            Check(action.Enabled && action.Text == "Start recording" && !action.CanSelect, "Unexpected start control.");
+            click.Invoke(action, new object[] { EventArgs.Empty });
+            bar.UpdateState("Ready - cross start line", true, false);
+            Check(state.Text == "Ready\nCross start line" && action.Enabled && action.Text == "Stop recording",
+                  "Ready looked like recording.");
+            bar.UpdateState("Recording Michigan 18", true, false);
             Check(state.Text.Contains("Recording"), "Recording state missing.");
-            click.Invoke(stop, new object[] { EventArgs.Empty });
-            Check(starts == 1 && stops == 1, "Duplicate overlay command.");
-            bar.UpdateState("Stopping", false, false);
-            Check(!start.Enabled && !stop.Enabled, "Could restart during stop.");
+            click.Invoke(action, new object[] { EventArgs.Empty });
+            Check(clicks == 2, "Duplicate overlay command.");
+            bar.UpdateState("Stopping", true, true);
+            Check(!action.Enabled, "Could restart during stop.");
+            bar.UpdateState("Stopped", false, false);
+            Check(action.Enabled && action.Text == "Start recording", "Start did not return.");
             game = null;
             bar.RefreshPosition();
             Check(!bar.Visible, "Overlay remained after switching away.");
@@ -71,6 +74,66 @@ internal static class DirectWindowTests
             Check(bar.Visible && bar.Right == 1004 && bar.Top == 166, "Overlay did not follow AC.");
             bar.EnableOverlay(false);
             Check(!bar.Visible, "Disabled overlay remained visible.");
+        }
+    }
+
+    // Keep these tests independent of the user's global shortcuts and Windows desktop permissions.
+    private static readonly System.Collections.Generic.Dictionary<IntPtr, int> bindings =
+        new System.Collections.Generic.Dictionary<IntPtr, int>();
+
+    private static RecordingHotkey TestHotkey()
+    {
+        return new RecordingHotkey((handle, id, mods, code) =>
+        {
+            Check(mods == (0x4000 | 2 | 4), "Missing Ctrl, Shift or repeat suppression.");
+            if (bindings.ContainsValue(code)) return false;
+            bindings.Add(handle, code);
+            return true;
+        }, (handle, id) => bindings.Remove(handle));
+    }
+
+    private static void CheckHotkey(DirectWindow window)
+    {
+        var key = Field<RecordingHotkey>(window, "hotkey");
+        var clear = Field<Button>(window, "clear");
+        Check(!clear.Enabled && key.Preference == "", "Hotkey should start unset.");
+        Check(!RecordingHotkey.Valid(Keys.W) && !RecordingHotkey.Valid(Keys.F12)
+              && !RecordingHotkey.Valid(Keys.Alt | Keys.F4) && RecordingHotkey.Valid(Keys.Control | Keys.R),
+              "Unexpected hotkey validation.");
+        const Keys first = Keys.Control | Keys.Shift | Keys.F22;
+        const Keys other = Keys.Control | Keys.Shift | Keys.F23;
+        var input = typeof(RecordingHotkey).GetMethod("ProcessCmdKey", Members);
+        key.PerformClick();
+        input.Invoke(key, new object[] { new Message(), first });
+        string saved = key.Preference;
+        Check(saved == ((int)first).ToString() && clear.Enabled &&
+              Program.Paths(File.ReadAllText("direct-settings.json"))["hotkey"] == saved,
+              "Could not bind hotkey. " + key.Text + " " + Field<TextBox>(window, "log").Text);
+        key.PerformClick();
+        input.Invoke(key, new object[] { new Message(), Keys.Escape });
+        Check(key.Preference == saved && !key.Text.Contains("busy"), "Escape lost the hotkey.");
+        using (var second = TestHotkey())
+        {
+            second.CreateControl();
+            int toggles = 0;
+            second.Toggle += () => toggles++;
+            second.Assign(other);
+            key.Assign(other);
+            Check(key.Preference == saved && Field<TextBox>(window, "log").Text.Contains("unavailable"),
+                  "Collision lost the original hotkey.");
+            second.Restore(saved);
+            Check(second.Text.Contains("busy"), "Original hotkey was released on conflict.");
+            clear.PerformClick();
+            Check(!clear.Enabled && key.Preference == "" &&
+                  Program.Paths(File.ReadAllText("direct-settings.json"))["hotkey"] == "", "Clear was not saved.");
+            second.Restore(saved);
+            Check(second.Preference == saved && !second.Text.Contains("busy"), "Clear did not release the hotkey.");
+            var dispatch = typeof(RecordingHotkey).GetMethod("WndProc", Members);
+            var message = Message.Create(second.Handle, 0x0312, (IntPtr)0x4143, IntPtr.Zero);
+            dispatch.Invoke(second, new object[] { message });
+            second.Assign(Keys.None);
+            dispatch.Invoke(second, new object[] { message });
+            Check(toggles == 1, "Wrong number of recording commands.");
         }
     }
 
@@ -123,35 +186,53 @@ internal static class DirectWindowTests
         typeof(Program).GetField("Home", fields).SetValue(null, Environment.CurrentDirectory);
         typeof(Program).GetField("Settings", fields).SetValue(null, "settings.json");
         CheckOverlay();
-        using (var window = new DirectWindow { Opacity = 0, ShowInTaskbar = false })
+        using (var window = new DirectWindow(TestHotkey()) { Opacity = 0, ShowInTaskbar = false })
         {
             window.Show();
             window.Size = window.MinimumSize;
             Application.DoEvents();
-            var viewer = Field<Button>(window, "viewer");
+            var action = Field<Button>(window, "toggle");
+            var banner = window.Controls.OfType<RecorderBanner>().Single();
+            Check(window.FormBorderStyle == FormBorderStyle.None && window.Padding == Padding.Empty &&
+                  banner.Bounds.Left == 0 && banner.Width == window.ClientSize.Width &&
+                  banner.Controls.OfType<Button>().Count() == 3,
+                  "Custom caption controls missing.");
+            var maximize = banner.Controls.OfType<Button>().Single(b => b.AccessibleName == "Maximize");
+            maximize.PerformClick();
+            Application.DoEvents();
+            Check(window.WindowState == FormWindowState.Maximized && maximize.AccessibleName == "Restore",
+                  "Could not maximize the Recorder.");
+            maximize.PerformClick();
+            Application.DoEvents();
+            Check(window.WindowState == FormWindowState.Normal && maximize.AccessibleName == "Maximize",
+                  "Could not restore the Recorder.");
+            Check(typeof(DirectWindow).GetField("viewer", Members) == null &&
+                  typeof(DirectWindow).GetField("correction", Members) == null, "Obsolete controls present.");
             var count = Field<Label>(window, "count");
             var duration = Field<Label>(window, "lastTime");
             var path = Field<TextBox>(window, "output");
-            Check(!viewer.Enabled && count.Text == "0", "Expected a fresh session.");
-            Check(viewer.Right <= viewer.Parent.Width && Field<TextBox>(window, "log").Height > 20,
+            Check(action.Text == "Start recording" && count.Text == "0", "Expected a fresh session.");
+            Check(action.Right <= action.Parent.Width && Field<TextBox>(window, "log").Height > 20,
                   "Controls clipped at minimum size.");
             var toggle = Field<CheckBox>(window, "showOverlay");
             Check(toggle.Checked && Field<Panel>(window, "options").Bottom <= Field<LiveTelemetry>(window, "live").Top,
                   "Unexpected overlay default or settings below live telemetry.");
             toggle.Checked = false;
+            CheckHotkey(window);
             CheckReview(window);
 
             var controls = typeof(DirectWindow).GetMethod("SetRecording", Members);
             controls.Invoke(window, new object[] { true });
-            Check(path.Enabled && path.ReadOnly && Field<Button>(window, "stop").Enabled, "Folder was editable.");
+            Check(path.Enabled && path.ReadOnly && action.Enabled && action.Text == "Stop recording",
+                  "Expected locked folders and a Stop button.");
             Send(window, "{\"event\":\"error\",\"text\":\"Retrying\"}");
-            Check(!viewer.Enabled && count.Text == "0", "A pending save was counted.");
+            Check(count.Text == "0", "A pending save was counted.");
             Send(window, "{\"event\":\"saved\",\"text\":\"64.321 s  |  run.csv\"}");
             Send(window, "{\"event\":\"status\",\"text\":\"Ready\"}");
-            Check(viewer.Enabled && count.Text == "1" && duration.Text == "64.321 s", "Save summary missing.");
+            Check(count.Text == "1" && duration.Text == "64.321 s", "Save summary missing.");
             Check(Field<Label>(window, "saved").Text.Contains("run.csv"), "Status replaced the saved path.");
             controls.Invoke(window, new object[] { false });
-            Check(!path.ReadOnly && viewer.Enabled, "Expected editable settings and a saved run after Stop.");
+            Check(!path.ReadOnly && action.Enabled && action.Text == "Start recording", "Unexpected state after Stop.");
 
             var live = Field<LiveTelemetry>(window, "live");
             const long now = 1790000000000000000L;
