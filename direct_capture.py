@@ -88,20 +88,30 @@ class Drive:
 
 
 class Capture:
-    def __init__(self, tracks, correct=True):
+    def __init__(self, tracks, correct=True, on_incomplete=None):
         self.tracks, self.correct = tracks, correct
+        self.on_incomplete = on_incomplete
+        self.rows = []
         self.reset('Waiting for Assetto Corsa Practice')
 
-    def reset(self, status):
+    def reset(self, status, reason=None):
+        self.interrupt(reason or status)
         self.previous = None
         self.session_id = None
         self.status = status
         self.number = 0
         self.route = None
-        self.clear_attempt()
 
-    def clear_attempt(self):
+    def interrupt(self, reason):
+        # Give the writer the old list. It must never see a list still being appended to.
+        # A native finish also seeds the next lap. That one row is already saved.
+        if self.rows and not (self.finish_seed and len(self.rows) == 1) and self.on_incomplete:
+            self.on_incomplete(self.rows, reason)
+        self._clear_attempt()
+
+    def _clear_attempt(self):
         self.rows = []
+        self.finish_seed = False
         self.finish_deadline = None
         self.start_ns = None
         self.progress = 0
@@ -116,13 +126,17 @@ class Capture:
 
     def observe(self, frame):
         if not frame or frame.session != PRACTICE or frame.state != LIVE:
-            self.reset('Waiting for live Practice' if frame else 'Waiting for Assetto Corsa')
+            reason = ('Lost connection to the game.' if not frame else
+                      'Practice ended.' if frame.session != PRACTICE else
+                      'Game paused.' if frame.state == 3 else 'Practice interrupted.')
+            self.reset('Waiting for live Practice' if frame else 'Waiting for Assetto Corsa', reason)
             return None
         prev = self.previous
         if prev and (prev.identity != frame.identity or frame.laps < prev.laps
                      or frame.laps > prev.laps + 1 or frame.graphics_id < prev.graphics_id
                      or frame.physics_id < prev.physics_id or frame.tick_ns - prev.tick_ns > 750_000_000):
-            self.reset('Session changed')
+            gap = frame.tick_ns - prev.tick_ns > 750_000_000
+            self.reset('Session changed', 'Telemetry stopped updating.' if gap else 'Session restarted or changed.')
             prev = None
         if not prev:
             self.connect(frame)
@@ -131,17 +145,18 @@ class Capture:
             return None
         self.previous = frame
         if frame.in_pit:
-            self.clear_attempt()
+            self.interrupt('Car returned to the pits.')
             self.status = 'Ready - leave the pits and cross the start line'
             return None
         if (frame.laps < 0 or frame.tick_ns <= prev.tick_ns
                 or dist((prev.x, prev.y, prev.z), (frame.x, frame.y, frame.z)) >
                 4 + 165 * (frame.tick_ns - prev.tick_ns) / 1e9):
-            self.clear_attempt()
+            self.interrupt('Car position jumped.' if frame.laps >= 0 and frame.tick_ns > prev.tick_ns
+                           else 'Lap timing became invalid.')
             self.status = 'Waiting for a clean start outside the pits'
             return None
         if len(self.rows) >= MAX_ROWS:
-            self.reset('Attempt too long. Waiting for a new start.')
+            self.reset('Attempt too long. Waiting for a new start.', 'Run reached the recording limit.')
             return None
         if self.route:
             return self.michigan(prev, frame)
@@ -150,8 +165,9 @@ class Capture:
     def advance(self, fraction):
         eighth = min(7, int(fraction * 8))
         if eighth > self.next_eighth or fraction < self.progress - .05:
-            self.clear_attempt()
-            self.status = 'Partial or reset attempt discarded'
+            self.interrupt('Part of the lap was skipped.' if eighth > self.next_eighth
+                           else 'Car moved back along the track.')
+            self.status = 'Waiting for a new start'
             return False
         if eighth == self.next_eighth:
             self.next_eighth += 1
@@ -161,7 +177,7 @@ class Capture:
     def complete(self, finish_ns):
         self.number += 1
         drive = Drive(self.session_id, self.number, self.rows, self.route, self.start_ns, finish_ns)
-        self.clear_attempt()
+        self._clear_attempt()
         self.status = 'Completed. Saving recording...'
         return drive
 
@@ -186,12 +202,12 @@ class Capture:
         if reset and finish is None and self.finish_deadline is None:
             remaining = (1 - fraction) * course.scored_geometry_length
             if self.next_eighth != 8 or remaining > FINISH_APPROACH_M:
-                self.reset('Timing reset before finish. Waiting for start.')
+                self.reset('Timing reset before finish. Waiting for start.', 'Timer reset before the finish.')
                 return None
             self.finish_deadline = frame.tick_ns + FINISH_WINDOW_NS
         if self.finish_deadline is not None and (
                 finish if finish is not None else frame.tick_ns) > self.finish_deadline:
-            self.reset('Finish gate not crossed after timing reset. Waiting for start.')
+            self.reset('Finish gate not crossed after timing reset. Waiting for start.', 'Finish gate missed.')
             return None
         if not self.advance(fraction):
             return None
@@ -215,12 +231,12 @@ class Capture:
                 self.rows.append(Row(frame, frame.last_ms / 1000, None))
                 completed = self.complete(frame.tick_ns)
             else:
-                self.clear_attempt()
+                self.interrupt('Lap finish could not be verified.')
         if frame.current_ms < prev.current_ms and frame.laps == prev.laps and self.rows:
-            self.reset('Lap clock reset. Waiting for a new lap.')
+            self.reset('Lap clock reset. Waiting for a new lap.', 'Lap timer reset.')
             return None
         if not 0 <= frame.spline <= 1 or frame.current_ms < 0:
-            self.clear_attempt()
+            self.interrupt('Lap timing or position became invalid.')
             self.status = 'Waiting for valid native lap data'
             return completed
         if not self.rows:
@@ -228,6 +244,7 @@ class Capture:
             if frame.current_ms > 1000 or frame.spline > .05:
                 return completed
             self.start_ns = frame.tick_ns
+            self.finish_seed = completed is not None
         if self.advance(frame.spline):
             self.rows.append(Row(frame, frame.current_ms / 1000, None))
             self.status = 'Recording ' + frame.track + ' - native lap ' + str(frame.laps + 1)

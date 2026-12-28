@@ -21,9 +21,25 @@ The preview uses synthetic readings and an example save path. **Runs saved** cou
 
 **Live telemetry** shows the last ten seconds of speed in km/h and pedal inputs as percentages. Speed scales to fit the trace. Both pedals use a fixed 0–100% scale. The window reads the [live snapshot](#read-only-live-samples) up to five times per second. Dashes mean there is no fresh reading in the ready or recording state. The preview does not control capture or write to the export files.
 
+### In-game overlay
+
+Leave the Recorder open or minimized. **Show in-game overlay** is on by default under **Recording settings**, above the live graphs. Turn it off at any time. The Recorder remembers your choice.
+
+![Recorder controls during a simulated run](overlay-preview.png)
+
+The overlay follows the upper-right corner of the active Assetto Corsa driving window. **Start** and **Stop** use the same controls as the main window. **Armed** means the Recorder is waiting for Practice telemetry or the start line. **Recording** means a run is in progress. Check the main window for save confirmation or errors.
+
+Use windowed or borderless mode if the overlay is hidden in exclusive fullscreen. It is a separate Windows window that hides when you switch apps. It does not install anything into Assetto Corsa.
+
 ### Incomplete attempts
 
-After a stop or interruption, the Recorder keeps the three most recent incomplete attempts with at least two samples per destination in `%LOCALAPPDATA%\UBCO Motorsports\Michigan Telemetry\direct-pending\<destination key>\recovery`. The activity log shows the path. Copy a `*.partial.csv` elsewhere to keep it. These raw samples are for inspection only. They have no completed timing result and stay out of the Viewer. Recovery requires the Recorder to finish writing and does not cover a sudden process or power loss.
+If a run ends early, the Recorder asks **Keep this run?** and explains why. Common reasons include returning to the pits, resetting the timer, losing telemetry, missing a gate or stopping before the finish. Review attempts in the main window when convenient. Each decision applies to one run.
+
+- **Keep run** saves the captured samples as a `*.partial.csv` under **Incomplete** in that run’s recordings folder. The activity log shows the path. These samples have no verified final time and stay out of the completed lap list.
+- **Discard** removes that pending attempt. Completed runs and previously kept files are unaffected.
+- Leaving the prompt unanswered keeps the run pending, even across a restart. The next attempt can start while you decide. If a save fails, restore access to the original folder and choose **Keep run** again.
+
+The Recorder stores pending decisions under `%LOCALAPPDATA%\UBCO Motorsports\Michigan Telemetry\direct-review`. Each `.review` file contains a JSON header followed by the original CSV. There is no automatic expiry. A stop before data collection starts has no samples to review. A power loss before the pending file is written can still lose an attempt.
 
 ## Build and repeat the checks
 
@@ -49,6 +65,8 @@ The local installation identified AC 1.16.4 x64, Michigan 18 v0.1 (course 1, def
 - [ ] Disable correction and verify the Recorder uses native timing. Drive a full counted Practice lap at Imola without a Michigan profile. Compare the exported duration and lap number with AC's last-lap display.
 - [ ] Stop mid-run, reset and start again. Confirm the recordings folder contains no partial or duplicate files. Temporarily make the destination unavailable after starting, restore it and verify a completed save recovers once.
 - [ ] Read, close and reopen the snapshot during a drive. Verify fresh timestamps, uninterrupted saving and the final stopped or stale state. Open both real pairs in the Viewer.
+- [ ] With the Recorder minimized, check the overlay in windowed and borderless Practice. Start before the line, check the change from Armed to Recording, then Stop mid-run. Check steering focus, switch apps, return to the game and disable the overlay.
+- [ ] Interrupt two test attempts. Verify the reasons, keep one and discard the other. Restart with an unanswered prompt and check that it returns. Confirm that completed laps alone appear in the Viewer.
 
 ## Data source and boundaries
 

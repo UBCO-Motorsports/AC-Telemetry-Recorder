@@ -28,8 +28,11 @@ try {
     )
     if ($Direct) {
         $compilerOptions += '/define:DIRECT_PILOT'
+        $compilerOptions += "/resource:$(Join-Path $PSScriptRoot 'ubco-motorsports.png'),ubco-motorsports.png"
         $compilerOptions += (Join-Path $PSScriptRoot 'DirectWindow.cs')
         $compilerOptions += (Join-Path $PSScriptRoot 'LiveTelemetry.cs')
+        $compilerOptions += (Join-Path $PSScriptRoot 'GameOverlay.cs')
+        $compilerOptions += (Join-Path $PSScriptRoot 'RunReview.cs')
     }
     & $compiler @compilerOptions
     if ($LASTEXITCODE) { throw 'Could not compile the installer.' }

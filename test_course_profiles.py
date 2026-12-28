@@ -319,11 +319,12 @@ class SetupRegressionTests(unittest.TestCase):
         output = self.root / (harness.stem + '.exe')
         sources = ['Setup.cs', 'RecorderTheme.cs']
         if direct:
-            sources.extend(['DirectWindow.cs', 'LiveTelemetry.cs'])
+            sources.extend(['DirectWindow.cs', 'LiveTelemetry.cs', 'GameOverlay.cs', 'RunReview.cs'])
         references = ('System.Windows.Forms', 'System.Drawing', 'System.Web.Extensions',
                       'System.IO.Compression', 'System.IO.Compression.FileSystem', 'Microsoft.CSharp')
         for command in (
             [str(compiler), '/nologo', '/main:' + harness.stem, '/out:' + str(output),
+               '/resource:' + str(Path(__file__).with_name('ubco-motorsports.png')) + ',ubco-motorsports.png',
              *('/reference:' + name + '.dll' for name in references),
              *(str(Path(__file__).with_name(name)) for name in sources), str(harness)],
             [str(output)],

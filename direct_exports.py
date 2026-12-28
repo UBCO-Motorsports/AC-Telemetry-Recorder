@@ -1,5 +1,6 @@
 """Write completed drives independently of AC session changes and Viewer readers."""
 import csv
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import io
@@ -11,6 +12,7 @@ import re
 import tempfile
 from threading import Thread
 import time
+import uuid
 
 
 def iso(ns):
@@ -86,6 +88,7 @@ class Outbox:
         self.destination = Path(destination).resolve()
         key = hashlib.sha256(os.fsencode(os.path.normcase(self.destination))).hexdigest()[:24]
         self.folder = home / 'direct-pending' / key
+        self.review = home / 'direct-review'
         self.folder.mkdir(parents=True, exist_ok=True)
 
     def stage(self, drive):
@@ -117,6 +120,12 @@ class Outbox:
         return csv_path, meta['lap_time_s']
 
 
+@dataclass(frozen=True)
+class Interrupted:
+    rows: list
+    reason: str
+
+
 class Writer:
     def __init__(self, outbox, report):
         self.outbox, self.report = outbox, report
@@ -128,21 +137,28 @@ class Writer:
         self.queue.put(None)
         self.thread.join()
 
-    def recover(self, rows):
-        # Capture replaces the list when an attempt ends. Never queue active rows.
-        if len(rows) > 1:
-            self.queue.put(rows)
+    def recover(self, rows, reason):
+        if rows:
+            self.queue.put(Interrupted(rows, reason))
 
-    def save_partial(self, rows):
-        folder = self.outbox.folder / 'recovery'
-        folder.mkdir(exist_ok=True)
-        path = folder / f'{rows[0].sample.utc_ns}.partial.csv'
-        publish(path, csv_bytes(rows))
-        self.report('info', 'Incomplete attempt retained for inspection: ' + str(path))
-        files = sorted(p for p in folder.glob('*.partial.csv')
-                       if re.fullmatch(r'[0-9]+\.partial\.csv', p.name))
-        for old in files[:-3]:
-            old.unlink(missing_ok=True)
+    def save_partial(self, attempt):
+        # One atomic, durable decision per attempt. The window may already be closing.
+        rows = attempt.rows
+        first = rows[0].sample
+        header = dict(reason=attempt.reason, destination=str(self.outbox.destination),
+                      track=first.track, started=iso(first.utc_ns),
+                      duration=f'{rows[-1].elapsed:.1f} s')
+        path = self.outbox.review / (uuid.uuid4().hex + '.review')
+        data = json.dumps(header).encode() + b'\n' + csv_bytes(rows)
+        while True:
+            try:
+                path.parent.mkdir(exist_ok=True)
+                publish(path, data)
+                break
+            except OSError as error:
+                self.report('error', 'Cannot store unfinished run. Free local space to finish: ' + str(error))
+                time.sleep(2)
+        self.report('review', path.stem)
 
     def work(self):
         self.retry()
@@ -155,11 +171,8 @@ class Writer:
             if drive is None:
                 self.retry()
                 return
-            if isinstance(drive, list):
-                try:
-                    self.save_partial(drive)
-                except OSError as error:
-                    self.report('info', 'Incomplete recording recovery error: ' + str(error))
+            if isinstance(drive, Interrupted):
+                self.save_partial(drive)
                 continue
             # Do not release the only copy if even the local staging disk is full.
             while True:

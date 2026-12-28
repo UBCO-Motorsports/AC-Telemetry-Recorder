@@ -85,8 +85,13 @@ internal static class RecorderTheme
 
 internal sealed class RecorderBanner : Control
 {
+    private readonly Bitmap logo;
+
     internal RecorderBanner()
     {
+        using (var stream = typeof(RecorderBanner).Assembly.GetManifestResourceStream("ubco-motorsports.png"))
+        using (var image = Image.FromStream(stream))
+            logo = new Bitmap(image);
         DoubleBuffered = ResizeRedraw = true;
         AccessibleName = "UBCO Motorsports | " + Program.AppName;
         AccessibleRole = AccessibleRole.StaticText;
@@ -95,32 +100,31 @@ internal sealed class RecorderBanner : Control
         Dock = DockStyle.Top;
     }
 
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) logo.Dispose();
+        base.Dispose(disposing);
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         const string team = "UBCO MOTORSPORTS";
         using (var brand = new Font("Segoe UI Black", 14, FontStyle.Italic))
         using (var title = new Font("Segoe UI", 14))
-        using (var yellow = new SolidBrush(RecorderTheme.Yellow))
         {
             var g = e.Graphics;
             int teamWidth = TextRenderer.MeasureText(g, team, brand).Width;
             int titleWidth = TextRenderer.MeasureText(g, Program.AppName, title).Width;
-            int x = (Width - teamWidth - titleWidth - 108) / 2;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int markHeight = Height * 21 / 52;
+            int markWidth = (int)Math.Round((double)markHeight * logo.Width / logo.Height);
+            int x = (Width - teamWidth - titleWidth - markWidth - 36) / 2;
             var state = g.Save();
-            g.TranslateTransform(x, Height / 2 - 11);
-            // Vector mark shared with the Viewer's title bar.
-            for (int i = 0; i < 3; i++)
-            {
-                int p = i * 13;
-                g.FillPolygon(yellow, new[] { new Point(p, 1), new Point(p + 6, 1),
-                    new Point(p + 24, 21), new Point(p + 18, 21) });
-            }
-            g.FillPolygon(Brushes.White, new[] { new Point(40, 1), new Point(72, 1), new Point(67, 7), new Point(45, 7) });
-            g.FillPolygon(Brushes.White, new[] { new Point(49, 10), new Point(64, 10), new Point(59, 16), new Point(54, 16) });
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.DrawImage(logo, x, (Height - markHeight) / 2, markWidth, markHeight);
             g.Restore(state);
             var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine;
-            x += 82;
+            x += markWidth + 10;
             TextRenderer.DrawText(g, team, brand, new Rectangle(x, 0, teamWidth, Height), Color.White, flags);
             x += teamWidth + 13;
             g.DrawLine(Pens.LightSteelBlue, x, 14, x, Height - 14);
@@ -136,8 +140,9 @@ internal sealed class RecorderButton : Button
     private readonly Symbol symbol;
     private bool hover, pressed;
 
-    internal RecorderButton(string text, Symbol symbol, int width)
+    internal RecorderButton(string text, Symbol symbol, int width, bool focusable = true)
     {
+        if (!focusable) SetStyle(ControlStyles.Selectable, false);
         this.symbol = symbol;
         Text = text;
         FlatStyle = FlatStyle.Flat;

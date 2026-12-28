@@ -68,20 +68,72 @@ class PilotTests(unittest.TestCase):
                 [near, later(1), later(2, laps=1), later(3, laps=1), later(4, x=1139, laps=1)]]:
             self.assertFalse(replay(Capture(self.tracks), samples[:-1] + ending))
 
-    def test_recovery_retains_three_partial_files_outside_viewer(self):
-        writer = Writer(Outbox(self.home, self.output), lambda *e: None)
+    def test_every_partial_waits_for_review_outside_viewer(self):
+        events = []
+        writer = Writer(Outbox(self.home, self.output), lambda *e: events.append(e))
         drive, = replay(Capture(self.tracks), frames())
         try:
             for i in range(4):
-                writer.recover(drive.rows[i:i+5])
+                writer.recover(drive.rows[i:i+5], 'Lap timer reset.')
         finally:
             writer.close()
-        paths = sorted(self.home.rglob('*.partial.csv'))
-        self.assertEqual(len(paths), 3)
-        self.assertEqual(paths[0].name, f'{drive.rows[1].sample.utc_ns}.partial.csv')
-        self.assertEqual(len(paths[0].read_text().splitlines()), 6)
+        paths = list(self.home.rglob('*.review'))
+        self.assertEqual(len(paths), 4)
+        self.assertEqual(set(events), {('review', path.stem) for path in paths})
+        for path in paths:
+            header, *data = path.read_bytes().splitlines()
+            self.assertEqual(json.loads(header)['reason'], 'Lap timer reset.')
+            self.assertEqual(Path(json.loads(header)['destination']), self.output.resolve())
+            self.assertEqual(len(data), 6)
         self.assertFalse(self.output.exists())
         self.assertFalse(list(self.home.rglob('*.pending')))
+
+    def test_interrupted_attempts_have_one_reason_and_keep_their_samples(self):
+        install_fixture(self.tracks)
+        for corrected in (True, False):
+            samples = list(frames(corrected))
+            for fault, reason in [
+                (None, 'Lost connection'), (dict(state=3), 'paused'), (dict(in_pit=1), 'pits'),
+                (dict(session=1), 'Practice ended'), (dict(car='other'), 'Session restarted'),
+                (dict(x=5000), 'position jumped'), (dict(current_ms=0), 'reset'),
+                (dict(tick_ns=samples[89].tick_ns + 800_000_000), 'stopped updating')
+            ]:
+                with self.subTest(corrected=corrected, fault=fault):
+                    queue = []
+                    cap = Capture(self.tracks, corrected, lambda rows, why: queue.append((rows, why)))
+                    replay(cap, samples[:90])
+                    rows_before = list(cap.rows)
+                    cap.observe(replace(samples[90], **fault) if fault else None)
+                    cap.observe(None)
+                    cap.interrupt('Stopped')
+                    (rows, why), = queue
+                    self.assertIn(reason, why)
+                    self.assertEqual(rows, rows_before)
+                    self.assertGreater(len(rows), 1)
+
+    def test_skipped_progress_invalid_finish_and_single_sample(self):
+        samples = list(frames())
+        for end, changes, expected in [
+            (55, dict(spline=.9), 'skipped'), (55, dict(spline=.01), 'moved back'),
+            (55, dict(spline=-1), 'invalid'), (len(samples)-1, dict(last_ms=0), 'verified'),
+            (2, dict(in_pit=1), 'pits')
+        ]:
+            queue = []
+            cap = Capture(self.tracks, on_incomplete=lambda rows, why: queue.append((rows, why)))
+            replay(cap, samples[:end])
+            self.assertFalse(cap.observe(replace(samples[end], **changes)))
+            (rows, why), = queue
+            self.assertEqual(len(rows), end-1)
+            self.assertIn(expected, why)
+
+    def test_clean_finish_does_not_prompt_for_duplicate_finish_frame(self):
+        install_fixture(self.tracks)
+        for michigan in (True, False):
+            queue = []
+            cap = Capture(self.tracks, on_incomplete=lambda *args: queue.append(args))
+            self.assertEqual(len(replay(cap, frames(michigan))), 1)
+            cap.interrupt('Stopped')
+            self.assertFalse(queue)
 
     def test_missing_mismatched_or_damaged_profile(self):
         first = next(frames(True))
@@ -186,8 +238,10 @@ class PilotTests(unittest.TestCase):
             record(self.home, self.home, self.output, True, stop, Reader(), lambda *e: events.append(e))
         self.assertTrue(locked.called)
         self.assertEqual(len([e for e in events if e[0] == 'saved']), 2)
-        self.assertTrue(any(e[0] == 'info' for e in events))
-        self.assertEqual(len(list(self.home.rglob('*.partial.csv'))), 1)
+        self.assertEqual(len([e for e in events if e[0] == 'review']), 1)
+        path, = self.home.rglob('*.review')
+        header = json.loads(path.read_bytes().splitlines()[0])
+        self.assertEqual(header['reason'], 'Recording stopped before the finish.')
         metadata = [json.loads(path.read_text()) for path in self.output.glob('*.json')]
         self.assertEqual(len({m['session_id'] for m in metadata}), 2)
         self.assertEqual(len(list(self.output.glob('*.csv'))), 2)

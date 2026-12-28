@@ -22,9 +22,9 @@ def report(kind, text):
 
 def record(home, game, destination, correction, stop, reader=None, notify=report):
     reader = reader or SharedMemory()
-    capture = Capture(game / 'content' / 'tracks', correction)
     outbox = Outbox(home, destination)
     writer = Writer(outbox, notify)
+    capture = Capture(game / 'content' / 'tracks', correction, writer.recover)
     live = Live(home)
     previous_status = None
     next_live = 0
@@ -33,7 +33,6 @@ def record(home, game, destination, correction, stop, reader=None, notify=report
         while not stop.is_set():
             now = time.monotonic()
             frame = None
-            prior_rows = capture.rows
             drive = None
             try:
                 frame = reader.sample()
@@ -46,13 +45,11 @@ def record(home, game, destination, correction, stop, reader=None, notify=report
             except UnstableFrame:
                 frame = capture.previous
             except (OSError, ValueError, KeyError, TypeError, OverflowError, struct.error) as error:
-                capture.reset('Check AC or the installed profile: ' + str(error))
+                capture.reset('Check AC or the installed profile: ' + str(error), 'Could not read telemetry.')
                 frame = None
                 stop.wait(.5)
             if capture.previous and now - last_advance > .75:
-                capture.reset('Waiting for advancing telemetry')
-            if prior_rows is not capture.rows and drive is None:
-                writer.recover(prior_rows)
+                capture.reset('Waiting for advancing telemetry', 'Telemetry stopped updating.')
             if capture.status != previous_status:
                 notify('status', capture.status)
                 previous_status = capture.status
@@ -63,7 +60,7 @@ def record(home, game, destination, correction, stop, reader=None, notify=report
                 next_live = now + .1
             stop.wait(max(0, 1 / 60 - (time.monotonic() - now)))
     finally:
-        writer.recover(capture.rows)
+        capture.interrupt('Recording stopped before the finish.')
         live.close()
         writer.close()
 

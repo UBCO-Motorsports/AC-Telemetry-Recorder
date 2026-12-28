@@ -14,6 +14,9 @@ internal sealed class DirectWindow : Form
     private readonly Button open = new RecorderButton("Open recordings", Symbol.Folder, 188);
     private readonly Button viewer = new RecorderButton("Open in Telemetry Viewer", Symbol.Viewer, 248);
     private readonly CheckBox correction = new CheckBox();
+    private readonly CheckBox showOverlay = new CheckBox { Text = "Show in-game overlay", Checked = true };
+    private readonly GameOverlay overlay;
+    private readonly RunReview review;
     private readonly Label timing = new Label { Visible = false, ForeColor = RecorderTheme.Secondary,
         TextAlign = ContentAlignment.MiddleLeft };
     private readonly Label status = RecorderTheme.Caption("Stopped", 14, Color.White);
@@ -34,19 +37,28 @@ internal sealed class DirectWindow : Form
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Segoe UI", 10);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(864, 614);
+        ClientSize = new Size(864, 650);
         MinimumSize = SizeFromClientSize(new Size(792, 580));
         RecorderTheme.Apply(this);
         BuildSettings();
+        overlay = new GameOverlay(async () => await StartCapture(), RequestStop);
+        review = new RunReview(Note);
+        review.Finished += () => { if (closing && process == null) Close(); };
+        review.VisibleChanged += (s, e) =>
+        {
+            if (Visible) MinimumSize = SizeFromClientSize(new Size(792, review.Visible ? 638 : 580));
+        };
         // WinForms docks the last child first. The activity log takes all remaining space.
         Controls.AddRange(new Control[] {
-            Activity(), RecorderTheme.Section("Session activity"), options,
-            RecorderTheme.Section("Recording settings"), live, RecorderTheme.Section("Live telemetry"),
-            Summary(), Toolbar(), new RecorderBanner()
+            Activity(), RecorderTheme.Section("Session activity"), live, RecorderTheme.Section("Live telemetry"),
+            options, RecorderTheme.Section("Recording settings"), review, Summary(), Toolbar(), new RecorderBanner()
         });
         ResumeLayout(true);
 
         viewer.Enabled = stop.Enabled = false;
+        status.TextChanged += (s, e) => SyncOverlay();
+        start.EnabledChanged += (s, e) => SyncOverlay();
+        stop.EnabledChanged += (s, e) => SyncOverlay();
         start.Click += async (sender, args) => await StartCapture();
         stop.Click += (sender, args) => RequestStop();
         open.Click += (sender, args) =>
@@ -76,9 +88,41 @@ internal sealed class DirectWindow : Form
                 if (paths.ContainsKey("recordings_dir")) output.Text = paths["recordings_dir"];
                 if (source == preferences && paths.ContainsKey("mode"))
                     correction.Checked = paths["mode"] == "correct";
+                if (source == preferences && paths.ContainsKey("overlay"))
+                    showOverlay.Checked = paths["overlay"] != "off";
             }
         }
         catch (Exception error) { Note("Check the folder choices. " + error.Message); }
+        showOverlay.CheckedChanged += (s, e) =>
+        {
+            overlay.EnableOverlay(showOverlay.Checked);
+            try { SavePreferences(output.Text.Trim()); }
+            catch (Exception error) { Note("Could not save overlay preference. " + error.Message); }
+        };
+        Shown += (s, e) =>
+        {
+            review.Restore();
+            SyncOverlay();
+            overlay.EnableOverlay(showOverlay.Checked);
+        };
+    }
+
+    private void SyncOverlay()
+    {
+        overlay.UpdateState(status.Text, start.Enabled, stop.Enabled);
+    }
+
+    private void SavePreferences(string destination)
+    {
+        var config = new { game = game.Text.Trim(), recordings_dir = destination,
+            mode = correction.Checked ? "correct" : "native", overlay = showOverlay.Checked ? "on" : "off" };
+        File.WriteAllText(preferences, new JavaScriptSerializer().Serialize(config));
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && overlay != null) overlay.Dispose();
+        base.Dispose(disposing);
     }
 
     private Panel Toolbar()
@@ -164,13 +208,15 @@ internal sealed class DirectWindow : Form
         options.TabIndex = 1;
         AddFolder("Game folder", game, 12);
         AddFolder("Recordings", output, 56);
-        correction.SetBounds(148, 98, options.Width - 166, 30);
+        correction.SetBounds(148, 98, options.Width - 388, 30);
         correction.Anchor |= AnchorStyles.Right;
-        correction.Text = "Use the installed Michigan 18 profile for gate timing and distance";
+        correction.Text = "Michigan 18 gate timing and distance";
+        showOverlay.SetBounds(options.Width - 228, 98, 212, 30);
+        showOverlay.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         correction.Checked = true;
         timing.Bounds = correction.Bounds;
         timing.Anchor = correction.Anchor;
-        options.Controls.AddRange(new Control[] { correction, timing });
+        options.Controls.AddRange(new Control[] { correction, timing, showOverlay });
     }
 
     private void SetRecording(bool active)
@@ -236,7 +282,11 @@ internal sealed class DirectWindow : Form
             {
                 var item = Program.Paths(line);
                 string text = item["text"];
-                if (item["event"] == "saved")
+                if (item["event"] == "review")
+                {
+                    review.Add(text);
+                }
+                else if (item["event"] == "saved")
                 {
                     count.Text = (++runs).ToString();
                     const string separator = "  |  ";
@@ -264,7 +314,7 @@ internal sealed class DirectWindow : Form
 
     private async Task StartCapture()
     {
-        if (process != null) return;
+        if (closing || process != null) return;
         try
         {
             string destination = OutputFolder();
@@ -272,8 +322,7 @@ internal sealed class DirectWindow : Form
             string root = game.Text.Trim();
             if (correction.Checked && root.Length > 0 && !Directory.Exists(Path.Combine(root, "content", "tracks")))
                 throw new ArgumentException("Select the Assetto Corsa folder containing content\\tracks.");
-            var config = new { game = root, recordings_dir = destination, mode = mode };
-            File.WriteAllText(preferences, new JavaScriptSerializer().Serialize(config));
+            SavePreferences(destination);
             status.Text = "Connecting to Assetto Corsa...";
             saved.Text = "No completed runs saved this session.";
             saved.ForeColor = RecorderTheme.Secondary;
@@ -314,7 +363,7 @@ internal sealed class DirectWindow : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (process != null)
+        if (process != null || review.Busy)
         {
             e.Cancel = true;
             closing = true;
