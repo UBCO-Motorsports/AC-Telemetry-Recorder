@@ -18,9 +18,17 @@ Use **AC-Telemetry-Recorder-Pilot.exe** on 64-bit Windows with Assetto Corsa in 
 
 ### Optional recording hotkey
 
-The shortcut starts unset. Click **Set hotkey** and press a function key (except F12) or hold Ctrl or Alt with a letter, number or Space. Shift can be added. Press Esc to cancel or **Clear** to remove the saved shortcut. Choose a combination you do not use for driving or other apps.
+Click **Set hotkey**, then press and release a single key, a key combination or a button on your wheel. That first press saves the binding. Each subsequent press starts or stops recording. Holding a button down counts once. The setting starts empty and persists across restarts. Click the current binding to change it, press Esc to cancel or use **Clear** to remove it.
 
-While the Recorder is open, the shortcut works globally, including when minimized or when the overlay is hidden. Each press toggles the same control as the window and overlay. If Windows reserves the combination, check **Session activity** and try another. A saved shortcut marked **busy** is inactive.
+| Input | When it works |
+| --- | --- |
+| Single letter, number, Space, arrow, numpad or punctuation key, optionally with Shift | While the AC driving window or Recorder has focus. You can still type in other applications and in the Recorder's folder fields. |
+| Function key or Ctrl/Alt shortcut | Globally while the Recorder is open. F12 is reserved. If a shortcut shows **busy**, check **Session activity** and choose another. |
+| Wheel or controller button | While the Recorder is open, including when minimized. Look for a label such as **Controller button 12**. |
+
+Choose an unused control. AC can still act on the same input. The overlay can be turned off independently. The Recorder reads standard Windows HID buttons from wheels, joysticks, gamepads and multi-axis controllers. It ignores analog steering and pedal axes. Devices that expose only proprietary controls may need a keyboard mapping in their software.
+
+The binding identifies a specific device and button. If a USB port or driver change prevents detection, bind it again. Test while stationary before driving. Confirm that pressing once changes **Start recording** to **Stop recording**, then press again to stop. A controller button that is already down when the device reconnects must be released before it can trigger another toggle.
 
 ### Reading the dashboard
 
@@ -95,6 +103,8 @@ The local installation identified AC 1.16.4 x64, Michigan 18 v0.1 (course 1, def
 
 On 2026-12-28 a stationary Michigan 18 v0.1 Practice session selected gate timing automatically, displayed zero speed and reached **Ready - cross start line**. A temporary Ctrl+Shift+F9 shortcut started and stopped capture and was cleared. This check used build SHA-256 `36DB7910AF2839CD69E12E7A116B4A375AE5EE4383153AAB909862A0BB7A4033`. The subsequent borderless build, `534E6A0F19DDFBC4BD4080BAF224B86EC2C39756ABED3ECCD83ABB5C354E7AE9`, passed the isolated start, stop and close checks. The desktop window remained borderless after dismissing the searchable folder picker. Overlay placement and controls were tested with a simulated game window. No full lap was driven for these checks.
 
+In the 2026-12-28 controller update, a desktop test with AC closed verified that assigning R leaves the Recorder stopped, the next two presses start and stop it, and **Clear** removes the binding. Windows accepted registration for the four supported controller classes. The [input tests](../tests/DirectWindowTests.cs) use simulated button states to check device identity, button numbers above 32, release, reconnect and repeat suppression. No physical wheel was connected. The final build (`80C02CC05B3CF5957FBE32F5138F4B576D41A818B36B297C08DD54D000917633`) passed isolated startup and shutdown checks and displayed a standard Windows frame with a custom header.
+
 **Pending before sign-off** - test on a Windows PC without Telemetry Tool installed. Keep each genuine pair and record AC and shared-memory versions, track release or unknown, layout, car, Recorder build hash and observed timing differences.
 
 - [ ] Start Practice on Michigan 18. Check identity, zero and moving speed, pedal direction and units against AC. Confirm **Gate timing** in the log. Cross both gates, restart the session promptly, and verify one matching pair with the installed version and full reported length. Compare to independent gate timing.
@@ -102,6 +112,7 @@ On 2026-12-28 a stationary Michigan 18 v0.1 Practice session selected gate timin
 - [ ] Stop mid-run, reset and start again. Confirm the recordings folder contains no partial or duplicate files. Temporarily make the destination unavailable after starting, restore it and verify a completed save recovers once.
 - [ ] Read, close and reopen the snapshot during a drive. Verify fresh timestamps, uninterrupted saving and the final stopped or stale state. Open both real pairs in the Viewer.
 - [ ] With the Recorder minimized, check the overlay in windowed and borderless Practice. Start before the line, check the change from Ready to Recording, then stop mid-run. Repeat with a hotkey and clear it afterward. Check steering focus, switch apps, return to the game and disable the overlay.
+- [ ] On the simulator, bind a spare wheel button. Record the wheel and driver version. Verify a single toggle per press, no response to steering or pedals, and the same binding after restart. Check that another controller's matching button number does nothing. Repeat with a single keyboard key while AC has focus.
 - [ ] Interrupt two test attempts. Verify the reasons, keep one and discard the other. Restart with an unanswered prompt and check that it returns. Confirm that completed laps alone appear in the Viewer.
 
 ## Data source and boundaries

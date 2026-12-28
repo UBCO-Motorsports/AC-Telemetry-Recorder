@@ -133,7 +133,7 @@ internal sealed class GameOverlay : Form
                string.Equals(name, "acs_x86", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static Rectangle? GameBounds()
+    internal static Rectangle? GameBounds()
     {
         IntPtr window = GetForegroundWindow();
         int pid;

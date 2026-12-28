@@ -89,7 +89,7 @@ internal static class DirectWindowTests
             if (bindings.ContainsValue(code)) return false;
             bindings.Add(handle, code);
             return true;
-        }, (handle, id) => bindings.Remove(handle));
+        }, (handle, id) => bindings.Remove(handle), new ControllerInput((handle, on) => true));
     }
 
     private static void CheckHotkey(DirectWindow window)
@@ -97,12 +97,26 @@ internal static class DirectWindowTests
         var key = Field<RecordingHotkey>(window, "hotkey");
         var clear = Field<Button>(window, "clear");
         Check(!clear.Enabled && key.Preference == "", "Hotkey should start unset.");
-        Check(!RecordingHotkey.Valid(Keys.W) && !RecordingHotkey.Valid(Keys.F12)
+        Check(RecordingHotkey.Valid(Keys.W) && !RecordingHotkey.Valid(Keys.F12)
               && !RecordingHotkey.Valid(Keys.Alt | Keys.F4) && RecordingHotkey.Valid(Keys.Control | Keys.R),
               "Unexpected hotkey validation.");
+        var input = typeof(RecordingHotkey).GetMethod("ProcessCmdKey", Members);
+        key.PerformClick();
+        input.Invoke(key, new object[] { new Message(), Keys.R });
+        Check(key.Text == "R" && clear.Enabled && bindings.Count == 0 &&
+              Program.Paths(File.ReadAllText("direct-settings.json"))["hotkey"] == ((int)Keys.R).ToString(),
+              "One-key shortcut was rejected or reserved across all apps.");
+        key.PerformClick();
+        var wheel = new ControllerInput.Buttons(new string('B', 32), 1);
+        wheel.Update(new ushort[] { 42 }, 1, true, key.ControllerPressed);
+        Check(key.Text == "Controller button 42" && clear.Enabled &&
+              Program.Paths(File.ReadAllText("direct-settings.json"))["hotkey"] == key.Preference,
+              "Wheel assignment was not saved.");
+        key.PerformClick();
+        input.Invoke(key, new object[] { new Message(), Keys.Escape });
+        Check(ControllerInput.ButtonNumber(key.Preference) == 42, "Esc lost the wheel binding.");
         const Keys first = Keys.Control | Keys.Shift | Keys.F22;
         const Keys other = Keys.Control | Keys.Shift | Keys.F23;
-        var input = typeof(RecordingHotkey).GetMethod("ProcessCmdKey", Members);
         key.PerformClick();
         input.Invoke(key, new object[] { new Message(), first });
         string saved = key.Preference;
@@ -134,6 +148,62 @@ internal static class DirectWindowTests
             second.Assign(Keys.None);
             dispatch.Invoke(second, new object[] { message });
             Check(toggles == 1, "Wrong number of recording commands.");
+        }
+    }
+
+    private static void CheckControllerAndKeys()
+    {
+        bool watching = false;
+        var source = new ControllerInput((handle, on) => { watching = on; return true; });
+        using (var key = new RecordingHotkey((h, id, mod, code) => false, (h, id) => true, source))
+        {
+            key.CreateControl();
+            int toggles = 0;
+            key.Toggle += () => toggles++;
+            foreach (Keys code in new[] { Keys.R, Keys.D3, Keys.NumPad0, Keys.Space, Keys.OemMinus, Keys.Left })
+            {
+                Check(RecordingHotkey.Valid(code) && RecordingHotkey.LocalKey(code), "Single key rejected.");
+                key.Assign(code);
+                Check(key.HandleLocalKey(code, false) && key.HandleLocalKey(code, true)
+                      && !key.HandleLocalKey(code | Keys.Control, false), "Wrong shortcut matching.");
+            }
+            Check(toggles == 6 && !watching, "Repeated or modified keystroke toggled recording.");
+            Check(!RecordingHotkey.Valid(Keys.Escape) && !RecordingHotkey.Valid(Keys.ControlKey) &&
+                  !RecordingHotkey.Valid(Keys.LWin) && !RecordingHotkey.LocalKey(Keys.F9),
+                  "Reserved keys or global shortcut scope changed.");
+
+            const string token = "0123456789ABCDEF0123456789ABCDEF";
+            string saved = "hid:" + token + ":03:64";
+            key.Restore(saved);
+            Check(watching && key.Preference == saved && key.Text == "Controller button 64",
+                  "Saved controller binding did not resume.");
+            key.Restore("hid:" + token + ":03:99999");
+            Check(key.Preference == saved, "Malformed binding was accepted.");
+            var wheel = new ControllerInput.Buttons(token, 3);
+            var other = new ControllerInput.Buttons(new string('A', 32), 3);
+            var otherReport = new ControllerInput.Buttons(token, 4);
+            ushort[] empty = new ushort[0], held = { 64 }, both = { 2, 64 };
+            Action<ControllerInput.Buttons, ushort[]> sample = (device, buttons) =>
+                device.Update(buttons, buttons.Length, source.Learning, key.ControllerPressed);
+            sample(wheel, held);
+            sample(wheel, held);
+            sample(wheel, empty);
+            sample(other, empty);
+            sample(other, held);
+            sample(otherReport, empty);
+            sample(otherReport, held);
+            Check(toggles == 6, "Reconnect or a different controller or report triggered the binding.");
+            sample(wheel, both);
+            sample(wheel, both);
+            sample(wheel, held);
+            Check(toggles == 7, "Held wheel button should toggle once.");
+            sample(wheel, empty);
+            sample(wheel, held);
+            Check(toggles == 8, "Release and press failed.");
+            key.Assign(Keys.None);
+            sample(wheel, empty);
+            sample(wheel, held);
+            Check(!watching && key.Preference == "" && toggles == 8, "Cleared wheel binding is active.");
         }
     }
 
@@ -186,6 +256,7 @@ internal static class DirectWindowTests
         typeof(Program).GetField("Home", fields).SetValue(null, Environment.CurrentDirectory);
         typeof(Program).GetField("Settings", fields).SetValue(null, "settings.json");
         CheckOverlay();
+        CheckControllerAndKeys();
         using (var window = new DirectWindow(TestHotkey()) { Opacity = 0, ShowInTaskbar = false })
         {
             window.Show();
@@ -193,7 +264,7 @@ internal static class DirectWindowTests
             Application.DoEvents();
             var action = Field<Button>(window, "toggle");
             var banner = window.Controls.OfType<RecorderBanner>().Single();
-            Check(window.FormBorderStyle == FormBorderStyle.None && window.Padding == Padding.Empty &&
+            Check(window.FormBorderStyle == FormBorderStyle.Sizable && window.Padding == Padding.Empty &&
                   banner.Bounds.Left == 0 && banner.Width == window.ClientSize.Width &&
                   banner.Controls.OfType<Button>().Count() == 3,
                   "Custom caption controls missing.");

@@ -1,20 +1,20 @@
 using System;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-// Keep the normal system move, resize, snap and keyboard commands. The branded
-// banner occupies the caption and Windows handles dragging and double-clicks.
+// Retain the normal resizable Windows frame. Only the caption is client-drawn.
 internal class RecorderFrame : Form
 {
-    private const int Grip = 4;
     private const int WM_NCCALCSIZE = 0x0083, WM_NCHITTEST = 0x0084,
         WM_NCPAINT = 0x0085, WM_NCACTIVATE = 0x0086;
-    private const int HTCAPTION = 2, HTLEFT = 10, HTRIGHT = 11, HTTOP = 12,
-        HTTOPLEFT = 13, HTTOPRIGHT = 14, HTBOTTOM = 15, HTBOTTOMLEFT = 16, HTBOTTOMRIGHT = 17;
+    private const int HTCAPTION = 2, HTTOP = 12;
+    [DllImport("user32.dll")]
+    private static extern bool IsZoomed(IntPtr window);
 
     protected RecorderFrame()
     {
-        FormBorderStyle = FormBorderStyle.None;
+        FormBorderStyle = FormBorderStyle.Sizable;
         ResizeRedraw = true;
     }
 
@@ -22,93 +22,44 @@ internal class RecorderFrame : Form
     {
         get
         {
-            var parameters = base.CreateParams;
-            parameters.Style |= 0x00040000 | 0x00080000 | 0x00020000 | 0x00010000;
-            return parameters;
+            var style = base.CreateParams;
+            style.Style &= ~0x00C00000; // WS_CAPTION only. Keep WS_THICKFRAME and the system menu.
+            return style;
         }
     }
 
     protected override void WndProc(ref Message m)
     {
-        // Suppress the system frame even when a modal folder picker changes activation.
-        if (m.Msg == WM_NCCALCSIZE || m.Msg == WM_NCPAINT)
+        // DWM draws the normal outer frame. Do not let the classic frame painter
+        // draw a second resize strip over the custom header on activation.
+        if (m.Msg == WM_NCPAINT)
         {
             m.Result = IntPtr.Zero;
             return;
         }
         if (m.Msg == WM_NCACTIVATE) m.LParam = (IntPtr)(-1);
+        if (m.Msg == WM_NCCALCSIZE && m.LParam != IntPtr.Zero)
+        {
+            // Both forms of WM_NCCALCSIZE start with a RECT. Let Windows determine
+            // the side/bottom insets, preserving its resize area, shadow and corners.
+            int left = Marshal.ReadInt32(m.LParam);
+            int top = Marshal.ReadInt32(m.LParam, 4);
+            base.WndProc(ref m);
+            int inset = IsZoomed(m.HWnd) ? Marshal.ReadInt32(m.LParam) - left : 1;
+            Marshal.WriteInt32(m.LParam, 4, top + inset);
+            m.Result = IntPtr.Zero;
+            return;
+        }
         if (m.Msg == WM_NCHITTEST)
         {
-            var point = ClientPoint(m.LParam);
-            int hit = ResizeHit(point);
-            if (hit == 0 && GetChildAtPoint(point) is RecorderBanner) hit = HTCAPTION;
-            if (hit != 0)
+            int packed = unchecked((int)m.LParam.ToInt64());
+            var point = PointToClient(new Point((short)packed, (short)(packed >> 16)));
+            if (ClientRectangle.Contains(point) && GetChildAtPoint(point) is RecorderBanner)
             {
-                m.Result = (IntPtr)hit;
+                m.Result = (IntPtr)(point.Y < 4 && WindowState == FormWindowState.Normal ? HTTOP : HTCAPTION);
                 return;
             }
         }
         base.WndProc(ref m);
     }
-
-    private Point ClientPoint(IntPtr position)
-    {
-        int packed = unchecked((int)position.ToInt64());
-        return PointToClient(new Point((short)packed, (short)(packed >> 16)));
-    }
-
-    private int ResizeHit(Point point)
-    {
-        if (WindowState == FormWindowState.Normal)
-        {
-            bool left = point.X < Grip, right = point.X >= ClientSize.Width - Grip;
-            if (point.Y < Grip) return left ? HTTOPLEFT : right ? HTTOPRIGHT : HTTOP;
-            if (point.Y >= ClientSize.Height - Grip) return left ? HTBOTTOMLEFT : right ? HTBOTTOMRIGHT : HTBOTTOM;
-            if (left || right) return left ? HTLEFT : HTRIGHT;
-        }
-        return 0;
-    }
-
-    // Dock controls flush to all edges. Pass only resize hits through to the form.
-    protected override void OnControlAdded(ControlEventArgs e)
-    {
-        base.OnControlAdded(e);
-        if (!(e.Control is RecorderBanner)) new ResizeEdge(this, e.Control);
-    }
-
-    private sealed class ResizeEdge : NativeWindow
-    {
-        private readonly RecorderFrame frame;
-
-        internal ResizeEdge(RecorderFrame frame, Control section)
-        {
-            this.frame = frame;
-            section.HandleCreated += (s, e) => AssignHandle(section.Handle);
-            section.HandleDestroyed += (s, e) => ReleaseHandle();
-            if (section.IsHandleCreated) AssignHandle(section.Handle);
-        }
-
-        protected override void WndProc(ref Message m)
-        {
-            if (m.Msg == WM_NCHITTEST && frame.ResizeHit(frame.ClientPoint(m.LParam)) != 0)
-            {
-                m.Result = (IntPtr)(-1); // HTTRANSPARENT
-                return;
-            }
-            base.WndProc(ref m);
-        }
-    }
-
-    protected override void OnLocationChanged(EventArgs e)
-    {
-        base.OnLocationChanged(e);
-        if (WindowState == FormWindowState.Normal && IsHandleCreated)
-        {
-            var screen = Screen.FromHandle(Handle);
-            Rectangle work = screen.WorkingArea;
-            work.Offset(-screen.Bounds.X, -screen.Bounds.Y);
-            if (MaximizedBounds != work) MaximizedBounds = work;
-        }
-    }
-
 }

@@ -37,11 +37,6 @@ internal static class RecorderTheme
             // DWMWA_USE_IMMERSIVE_DARK_MODE is ignored on older versions of Windows.
             int dark = 1;
             DwmSetWindowAttribute(window.Handle, 20, ref dark, sizeof(int));
-            if (window.FormBorderStyle == FormBorderStyle.None)
-            {
-                int none = -2; // DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE on Windows 11.
-                DwmSetWindowAttribute(window.Handle, 34, ref none, sizeof(int));
-            }
         };
         foreach (Control item in window.Controls)
         {
@@ -103,7 +98,7 @@ internal sealed class RecorderBanner : Control
         AccessibleName = "UBCO Motorsports | " + Program.AppName;
         AccessibleRole = AccessibleRole.StaticText;
         BackColor = RecorderTheme.Background;
-        Height = compact ? 34 : 46;
+        Height = compact ? 34 : 44;
         Dock = DockStyle.Top;
         if (compact) return;
         var minimize = WindowButton("Minimize", "\uE921");

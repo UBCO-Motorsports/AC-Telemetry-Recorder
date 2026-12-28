@@ -320,7 +320,7 @@ class SetupRegressionTests(unittest.TestCase):
         sources = ['Setup.cs', 'RecorderTheme.cs']
         if direct:
             sources.extend(['DirectWindow.cs', 'LiveTelemetry.cs', 'GameOverlay.cs', 'RunReview.cs',
-                            'RecorderFrame.cs', 'RecordingHotkey.cs', 'FolderPicker.cs'])
+                            'RecorderFrame.cs', 'RecordingHotkey.cs', 'ControllerInput.cs', 'FolderPicker.cs'])
         references = ('System.Windows.Forms', 'System.Drawing', 'System.Web.Extensions',
                       'System.IO.Compression', 'System.IO.Compression.FileSystem', 'Microsoft.CSharp')
         for command in (

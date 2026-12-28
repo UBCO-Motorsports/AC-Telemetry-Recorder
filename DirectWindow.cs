@@ -216,12 +216,19 @@ internal sealed class DirectWindow : RecorderFrame
         hotkey.SetBounds(148, 100, 174, 34);
         clear.SetBounds(332, 100, 74, 34);
         clear.Enabled = false;
-        var hint = new Label { ForeColor = RecorderTheme.Secondary, Text = "F-key or Ctrl/Alt + key",
+        var hint = new Label { ForeColor = RecorderTheme.Secondary, Text = "Key or wheel button",
             TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 9) };
         hint.SetBounds(418, 100, 145, 34);
         showOverlay.SetBounds(options.Width - 206, 100, 190, 34);
         showOverlay.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         options.Controls.AddRange(new Control[] { label, hotkey, clear, hint, showOverlay });
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keys)
+    {
+        if (hotkey != null && !(ActiveControl is TextBoxBase) &&
+            hotkey.HandleLocalKey(keys, (msg.LParam.ToInt64() & (1L << 30)) != 0)) return true;
+        return base.ProcessCmdKey(ref msg, keys);
     }
 
     private void SetRecording(bool active)

@@ -32,6 +32,7 @@ try {
         $compilerOptions += (Join-Path $PSScriptRoot 'DirectWindow.cs')
         $compilerOptions += (Join-Path $PSScriptRoot 'RecorderFrame.cs')
         $compilerOptions += (Join-Path $PSScriptRoot 'RecordingHotkey.cs')
+        $compilerOptions += (Join-Path $PSScriptRoot 'ControllerInput.cs')
         $compilerOptions += (Join-Path $PSScriptRoot 'FolderPicker.cs')
         $compilerOptions += (Join-Path $PSScriptRoot 'LiveTelemetry.cs')
         $compilerOptions += (Join-Path $PSScriptRoot 'GameOverlay.cs')

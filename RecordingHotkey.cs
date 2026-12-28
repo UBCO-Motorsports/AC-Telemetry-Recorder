@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-// Register one user-selected shortcut with Windows. No keyboard hook or polling.
 internal sealed class RecordingHotkey : Button
 {
     private const int Id = 0x4143, WM_HOTKEY = 0x0312, MOD_NOREPEAT = 0x4000;
@@ -12,21 +11,31 @@ internal sealed class RecordingHotkey : Button
     private static extern bool RegisterHotKey(IntPtr window, int id, int modifiers, int key);
     [DllImport("user32.dll")]
     private static extern bool UnregisterHotKey(IntPtr window, int id);
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int key);
 
     private readonly Func<IntPtr, int, int, int, bool> bind;
     private readonly Func<IntPtr, int, bool> unbind;
+    private readonly ControllerInput controller;
+    private readonly Timer singleKey = new Timer { Interval = 15 };
     internal event Action Toggle;
     internal event Action Changed;
     internal event Action<string> Warning;
     private Keys shortcut;
-    private bool registered, listening;
+    private string button = "";
+    private bool registered, wasDown;
 
-    internal RecordingHotkey() : this(RegisterHotKey, UnregisterHotKey) { }
 
-    internal RecordingHotkey(Func<IntPtr, int, int, int, bool> bind, Func<IntPtr, int, bool> unbind)
+    internal RecordingHotkey() : this(RegisterHotKey, UnregisterHotKey, new ControllerInput()) { }
+
+    internal RecordingHotkey(Func<IntPtr, int, int, int, bool> bind, Func<IntPtr, int, bool> unbind,
+                              ControllerInput controller)
     {
         this.bind = bind;
         this.unbind = unbind;
+        this.controller = controller;
+        controller.Pressed += ControllerPressed;
+        singleKey.Tick += (s, e) => SampleSingleKey();
         AccessibleName = "Set recording hotkey";
         Font = RecorderTheme.Bold(10);
         FlatStyle = FlatStyle.Flat;
@@ -37,7 +46,7 @@ internal sealed class RecordingHotkey : Button
 
     internal string Preference
     {
-        get { return shortcut == Keys.None ? "" : ((int)shortcut).ToString(CultureInfo.InvariantCulture); }
+        get { return shortcut == Keys.None ? button : ((int)shortcut).ToString(CultureInfo.InvariantCulture); }
     }
 
     internal static bool Valid(Keys keys)
@@ -45,10 +54,20 @@ internal sealed class RecordingHotkey : Button
         Keys code = keys & Keys.KeyCode;
         if ((keys & ~(Keys.Control | Keys.Alt | Keys.Shift | Keys.KeyCode)) != 0 ||
             code == Keys.F12 || keys == (Keys.Alt | Keys.F4)) return false;
-        if (code >= Keys.F1 && code <= Keys.F24) return true;
-        return (keys & (Keys.Control | Keys.Alt)) != 0 &&
-            ((code >= Keys.A && code <= Keys.Z) || (code >= Keys.D0 && code <= Keys.D9) ||
-             (code >= Keys.NumPad0 && code <= Keys.NumPad9) || code == Keys.Space);
+        return (code >= Keys.F1 && code <= Keys.F24) || (code >= Keys.A && code <= Keys.Z) ||
+               (code >= Keys.D0 && code <= Keys.D9) || (code >= Keys.NumPad0 && code <= Keys.Divide) ||
+               (code >= Keys.Space && code <= Keys.Down) || code == Keys.Insert || code == Keys.Delete ||
+               code == Keys.Back || code == Keys.Enter || (code >= Keys.Oem1 && code <= Keys.Oemtilde) ||
+               (code >= Keys.OemOpenBrackets && code <= Keys.OemQuotes) || code == Keys.OemBackslash;
+    }
+
+    // Never reserve a driver's normal typing keys system-wide. Existing function
+    // keys and Ctrl/Alt combinations keep their Windows global hotkey behavior.
+    internal static bool LocalKey(Keys keys)
+    {
+        var code = keys & Keys.KeyCode;
+        return keys != Keys.None && (keys & (Keys.Control | Keys.Alt)) == 0 &&
+               !(code >= Keys.F1 && code <= Keys.F24);
     }
 
     private static string Display(Keys keys)
@@ -58,21 +77,38 @@ internal sealed class RecordingHotkey : Button
 
     private void RefreshCaption()
     {
-        Text = listening ? "Press keys..." : shortcut == Keys.None ? "Set hotkey" : Display(shortcut);
-        BackColor = listening ? RecorderTheme.Yellow : RecorderTheme.Input;
-        ForeColor = listening ? RecorderTheme.Background : registered || shortcut == Keys.None
-            ? Color.White : RecorderTheme.Warning;
-        if (!listening && shortcut != Keys.None && !registered) Text += " (busy)";
+        Text = controller.Learning ? "Press key or button" : button != "" ? "Controller button " + ControllerInput.ButtonNumber(button)
+            : shortcut == Keys.None ? "Set hotkey" : Display(shortcut);
+        BackColor = controller.Learning ? RecorderTheme.Yellow : RecorderTheme.Input;
+        bool busy = !controller.Learning && Preference != "" && !registered;
+        ForeColor = controller.Learning ? RecorderTheme.Background : busy ? RecorderTheme.Warning : Color.White;
+        if (busy) Text += " (busy)";
+        AccessibleDescription = Text;
     }
 
     private void Release()
     {
-        if (registered) unbind(Handle, Id);
+        singleKey.Stop();
+        if (registered && shortcut != Keys.None && !LocalKey(shortcut)) unbind(Handle, Id);
         registered = false;
+    }
+
+    private bool WatchController(bool start)
+    {
+        if (controller.Watch(Handle, start)) return true;
+        if (Warning != null) Warning("Controller input unavailable. Try a keyboard key or restart the Recorder.");
+        return false;
     }
 
     private bool Register(Keys keys)
     {
+        if (LocalKey(keys))
+        {
+            wasDown = true; // The press that assigned this key must be released first.
+            singleKey.Start();
+            registered = true;
+            return true;
+        }
         if (keys == Keys.None) return true;
         int modifiers = MOD_NOREPEAT;
         if ((keys & Keys.Control) != 0) modifiers |= 2;
@@ -88,57 +124,114 @@ internal sealed class RecordingHotkey : Button
         return registered;
     }
 
+    private void ResumeBinding()
+    {
+        if (button != "") registered = WatchController(true);
+        else
+        {
+            WatchController(false);
+            Register(shortcut);
+        }
+        RefreshCaption();
+    }
+
     internal void Restore(string value)
     {
         int raw;
-        if (!int.TryParse(value, out raw) || !Valid((Keys)raw)) return;
-        Release();
-        shortcut = (Keys)raw;
-        Register(shortcut);
-        RefreshCaption();
+        if (ControllerInput.ButtonNumber(value) != 0)
+        {
+            Release();
+            shortcut = Keys.None;
+            button = value;
+        }
+        else if (int.TryParse(value, out raw) && Valid((Keys)raw))
+        {
+            Release();
+            shortcut = (Keys)raw;
+            button = "";
+        }
+        else return;
+        ResumeBinding();
     }
 
     internal void Assign(Keys keys)
     {
         if (keys != Keys.None && !Valid(keys))
         {
-            if (Warning != null) Warning("Use a function key (except F12) or Ctrl / Alt with a letter, number or Space.");
+            if (Warning != null) Warning("Try another key or a wheel button. Esc cancels. F12 is reserved.");
             return;
         }
-        listening = false;
+        controller.Learning = false;
         Release();
-        bool success = Register(keys);
-        if (success) shortcut = keys;
-        else Register(shortcut);
+        if (!Register(keys)) { ResumeBinding(); return; }
+        shortcut = keys;
+        button = "";
+        WatchController(false);
         RefreshCaption();
-        if (success && Changed != null) Changed();
+        if (Changed != null) Changed();
+    }
+
+    internal void ControllerPressed(string selection)
+    {
+        if (!Enabled) return;
+        if (controller.Learning)
+        {
+            controller.Learning = false;
+            shortcut = Keys.None;
+            button = selection;
+            registered = true;
+            RefreshCaption();
+            if (Changed != null) Changed();
+        }
+        else if (registered && selection == button && Toggle != null) Toggle();
+    }
+
+    private void SampleSingleKey()
+    {
+        // Read only the selected key. Windows sends normal key messages to the
+        // Recorder itself; this path is for running AC with the Recorder minimized.
+        bool down = GetAsyncKeyState((int)(shortcut & Keys.KeyCode)) < 0;
+        bool pressed = down && !wasDown;
+        wasDown = down;
+        if (!pressed || !Enabled || !registered || controller.Learning || !GameOverlay.GameBounds().HasValue) return;
+        if (GetAsyncKeyState((int)Keys.ControlKey) < 0 || GetAsyncKeyState((int)Keys.Menu) < 0 ||
+            GetAsyncKeyState((int)Keys.LWin) < 0 || GetAsyncKeyState((int)Keys.RWin) < 0) return;
+        if ((GetAsyncKeyState((int)Keys.ShiftKey) < 0) == ((shortcut & Keys.Shift) != 0) && Toggle != null)
+            Toggle();
+    }
+
+    internal bool HandleLocalKey(Keys keys, bool repeat)
+    {
+        if (!registered || controller.Learning || !Enabled || keys != shortcut || !LocalKey(keys)) return false;
+        if (!repeat && Toggle != null) Toggle();
+        return true;
     }
 
     private void CancelEdit()
     {
-        if (!listening) return;
-        listening = false;
-        Register(shortcut);
-        RefreshCaption();
+        if (!controller.Learning) return;
+        controller.Learning = false;
+        ResumeBinding();
     }
 
     protected override void OnClick(EventArgs e)
     {
         base.OnClick(e);
-        if (listening) { CancelEdit(); return; }
+        if (controller.Learning) { CancelEdit(); return; }
         Focus();
         Release();
-        listening = true;
+        controller.Learning = true;
+        WatchController(true);
         RefreshCaption();
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keys)
     {
-        if (!listening || keys == Keys.Tab || keys == (Keys.Shift | Keys.Tab))
+        if (!controller.Learning || keys == Keys.Tab || keys == (Keys.Shift | Keys.Tab))
             return base.ProcessCmdKey(ref msg, keys);
         Keys code = keys & Keys.KeyCode;
         if (code == Keys.Escape) CancelEdit();
-        else if (code != Keys.ControlKey && code != Keys.Menu && code != Keys.ShiftKey)
+        else if (code != Keys.ControlKey && code != Keys.Menu && code != Keys.ShiftKey && code != Keys.None)
             Assign(keys);
         return true;
     }
@@ -152,23 +245,32 @@ internal sealed class RecordingHotkey : Button
     protected override void OnHandleDestroyed(EventArgs e)
     {
         Release();
+        controller.Watch(IntPtr.Zero, false);
+        controller.Learning = false;
         base.OnHandleDestroyed(e);
     }
 
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        if (shortcut != Keys.None && !listening) Register(shortcut);
-        RefreshCaption();
+        if (!controller.Learning) ResumeBinding();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing) singleKey.Dispose();
     }
 
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == WM_HOTKEY && m.WParam == (IntPtr)Id)
         {
-            if (registered && !listening && Enabled && Toggle != null) Toggle();
+            if (registered && !controller.Learning && Enabled && button == "" && !LocalKey(shortcut) && Toggle != null)
+                Toggle();
             return;
         }
+        if (m.Msg == 0x00FF || m.Msg == 0x00FE) controller.Process(m.Msg, m.LParam);
         base.WndProc(ref m);
     }
 }
