@@ -2,6 +2,8 @@
 
 The [direct capture pilot](docs/direct.md) records Practice runs on Windows from Assetto Corsa shared memory. It runs without Telemetry Tool and supports Michigan 18 gate timing and native circuit laps. See the [driver guide, build steps and test checklist](docs/direct.md) and [synthetic sample exports](examples/). Clean-PC driving checks are still pending.
 
+![Direct capture with simulated telemetry](docs/recorder-preview.png)
+
 The instructions below cover the original **Michigan 18** installer. It checks the installed components, applies the Michigan course-distance correction and creates a desktop shortcut. This version saves complete Practice runs as Telemetry Tool CSVs with companion JSON metadata.
 
 ## Build the installer

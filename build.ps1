@@ -23,11 +23,13 @@ try {
         "/resource:$payload,michigan.zip", '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
         '/reference:System.Web.Extensions.dll', '/reference:System.IO.Compression.dll',
         '/reference:System.IO.Compression.FileSystem.dll', '/reference:Microsoft.CSharp.dll',
+        (Join-Path $PSScriptRoot 'RecorderTheme.cs'),
         (Join-Path $PSScriptRoot 'Setup.cs')
     )
     if ($Direct) {
         $compilerOptions += '/define:DIRECT_PILOT'
         $compilerOptions += (Join-Path $PSScriptRoot 'DirectWindow.cs')
+        $compilerOptions += (Join-Path $PSScriptRoot 'LiveTelemetry.cs')
     }
     & $compiler @compilerOptions
     if ($LASTEXITCODE) { throw 'Could not compile the installer.' }

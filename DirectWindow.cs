@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -10,45 +9,44 @@ using System.Windows.Forms;
 internal sealed class DirectWindow : Form
 {
     private readonly TextBox game = new TextBox(), output = new TextBox(), log = new TextBox();
-    private readonly Button start = new Button(), stop = new Button(), open = new Button(), viewer = new Button();
+    private readonly Button start = new RecorderButton("Start recording", Symbol.Record, 176);
+    private readonly Button stop = new RecorderButton("Stop", Symbol.Stop, 94);
+    private readonly Button open = new RecorderButton("Open recordings", Symbol.Folder, 188);
+    private readonly Button viewer = new RecorderButton("Open in Telemetry Viewer", Symbol.Viewer, 248);
     private readonly CheckBox correction = new CheckBox();
-    private readonly Label status = new Label(), saved = new Label();
-    private readonly Panel options = new Panel();
+    private readonly Label timing = new Label { Visible = false, ForeColor = RecorderTheme.Secondary,
+        TextAlign = ContentAlignment.MiddleLeft };
+    private readonly Label status = RecorderTheme.Caption("Stopped", 14, Color.White);
+    private readonly Label saved = new Label { AutoEllipsis = true, UseMnemonic = false };
+    private readonly Label count = RecorderTheme.Caption("0", 15, Color.White);
+    private readonly Label lastTime = RecorderTheme.Caption("\u2014", 15, RecorderTheme.Yellow);
+    private readonly Panel options = new Panel { Height = 138, Dock = DockStyle.Top };
+    private readonly LiveTelemetry live = new LiveTelemetry();
     private readonly string preferences = Path.Combine(Program.Home, "direct-settings.json");
+    private int runs;
     private Process process;
     private bool closing;
 
     internal DirectWindow()
     {
-        Text = Program.AppName + " | Direct capture pilot";
+        SuspendLayout();
+        Text = Program.AppName;
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Segoe UI", 10);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(690, 496);
-        MaximizeBox = false;
-        FormBorderStyle = FormBorderStyle.FixedSingle;
-        Controls.Add(new Label { Text = "Assetto Corsa   /   Practice", AutoSize = true,
-            Font = new Font("Segoe UI", 17, FontStyle.Bold), Location = new Point(19, 14) });
-        status.SetBounds(22, 57, 644, 44);
-        status.Text = "Stopped. Start before crossing the line.";
-        status.AccessibleName = "Feed status";
-        options.SetBounds(22, 104, 646, 118);
-        AddFolder("Game folder", game, 0);
-        AddFolder("Recordings", output, 38);
-        correction.SetBounds(0, 78, 644, 30);
-        correction.Text = "Use the installed Michigan 18 profile for gate timing and distance";
-        correction.Checked = true;
+        ClientSize = new Size(864, 614);
+        MinimumSize = SizeFromClientSize(new Size(792, 580));
+        RecorderTheme.Apply(this);
+        BuildSettings();
+        // WinForms docks the last child first. The activity log takes all remaining space.
+        Controls.AddRange(new Control[] {
+            Activity(), RecorderTheme.Section("Session activity"), options,
+            RecorderTheme.Section("Recording settings"), live, RecorderTheme.Section("Live telemetry"),
+            Summary(), Toolbar(), new RecorderBanner()
+        });
+        ResumeLayout(true);
 
-        start.Text = "Start recording";
-        stop.Text = "Stop";
-        open.Text = "Open recordings";
-        viewer.Text = "Open in Telemetry Viewer";
-        start.SetBounds(22, 230, 150, 35);
-        stop.SetBounds(180, 230, 100, 35);
-        viewer.SetBounds(288, 230, 206, 35);
-        viewer.Enabled = false;
-        open.SetBounds(502, 230, 166, 35);
-        stop.Enabled = false;
+        viewer.Enabled = stop.Enabled = false;
         start.Click += async (sender, args) => await StartCapture();
         stop.Click += (sender, args) => RequestStop();
         open.Click += (sender, args) =>
@@ -62,18 +60,9 @@ internal sealed class DirectWindow : Form
             catch (Exception error)
             {
                 Note(error.Message);
-                saved.Text = "Saved run kept. " + error.Message;
+                MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         };
-        saved.SetBounds(22, 282, 644, 48);
-        saved.AutoEllipsis = true;
-        saved.Text = "No completed runs saved this session.";
-        log.SetBounds(22, 336, 646, 138);
-        log.Multiline = log.ReadOnly = true;
-        log.ScrollBars = ScrollBars.Vertical;
-        log.AccessibleName = "Recorder activity";
-        options.Controls.Add(correction);
-        Controls.AddRange(new Control[] { status, options, start, stop, viewer, open, saved, log });
         game.Text = Directory.Exists(@"C:\Games\Assetto Corsa") ? @"C:\Games\Assetto Corsa" : "";
         output.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
                                    "Michigan Telemetry Recordings");
@@ -92,20 +81,138 @@ internal sealed class DirectWindow : Form
         catch (Exception error) { Note("Check the folder choices. " + error.Message); }
     }
 
+    private Panel Toolbar()
+    {
+        var bar = new Panel { Dock = DockStyle.Top, Height = 60, BackColor = RecorderTheme.Toolbar, TabIndex = 0 };
+        var actions = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false };
+        foreach (var button in new[] { start, stop, open, viewer })
+        {
+            button.Margin = new Padding(5, 0, 5, 0);
+            actions.Controls.Add(button);
+        }
+        bar.Controls.Add(actions);
+        bar.Layout += (s, e) => actions.Location = new Point((bar.Width - actions.Width) / 2, (bar.Height - actions.Height) / 2);
+        return bar;
+    }
+
+    private Panel Summary()
+    {
+        var strip = new Panel { Dock = DockStyle.Top, Height = 82, Width = ClientSize.Width };
+        var dot = new Panel();
+        dot.SetBounds(18, 21, 14, 14);
+        dot.Paint += (s, e) =>
+        {
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var brush = new SolidBrush(status.ForeColor)) e.Graphics.FillEllipse(brush, 1, 1, 12, 12);
+        };
+        status.SetBounds(40, 10, strip.Width - 362, 34);
+        status.Anchor |= AnchorStyles.Right;
+        status.AccessibleName = "Feed status";
+        status.ForeColor = RecorderTheme.Secondary;
+        status.TextChanged += (s, e) =>
+        {
+            string text = status.Text;
+            if (text.StartsWith("Recording ") || text.StartsWith("Ready")) status.ForeColor = RecorderTheme.Success;
+            else if (text.StartsWith("Cannot") || text.StartsWith("Check") || text.StartsWith("Recorder stopped."))
+                status.ForeColor = RecorderTheme.Warning;
+            else status.ForeColor = text == "Stopped" ? RecorderTheme.Secondary : RecorderTheme.Yellow;
+            dot.Invalidate();
+        };
+        saved.SetBounds(41, 44, strip.Width - 363, 26);
+        saved.Anchor |= AnchorStyles.Right;
+        saved.ForeColor = RecorderTheme.Secondary;
+        saved.Text = "Start recording before crossing the line in Practice.";
+        strip.Controls.AddRange(new Control[] { dot, status, saved });
+        AddMetric(strip, "Runs saved", count, 310, 137);
+        AddMetric(strip, "Last run", lastTime, 173, 173);
+        return strip;
+    }
+
+    private static void AddMetric(Panel strip, string text, Label value, int offset, int width)
+    {
+        int left = strip.Width - offset;
+        var line = new Panel { BackColor = RecorderTheme.Grid };
+        line.SetBounds(left, 14, 1, 54);
+        var caption = RecorderTheme.Caption(text, 10, RecorderTheme.Secondary);
+        caption.SetBounds(left, 11, width, 23);
+        value.SetBounds(left, 33, width, 36);
+        caption.TextAlign = value.TextAlign = ContentAlignment.MiddleCenter;
+        line.Anchor = caption.Anchor = value.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        strip.Controls.AddRange(new Control[] { line, caption, value });
+    }
+
+    private Panel Activity()
+    {
+        var panel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(18, 10, 12, 8),
+            BackColor = RecorderTheme.Background, TabIndex = 2 };
+        log.Dock = DockStyle.Fill;
+        log.Multiline = log.ReadOnly = true;
+        log.BackColor = panel.BackColor;
+        log.ForeColor = RecorderTheme.Secondary;
+        log.BorderStyle = BorderStyle.None;
+        log.ScrollBars = ScrollBars.Vertical;
+        RecorderTheme.DarkScrollBar(log);
+        log.AccessibleName = "Recorder activity";
+        panel.Controls.Add(log);
+        Note("Completed runs and save locations will appear here.");
+        return panel;
+    }
+
+    private void BuildSettings()
+    {
+        options.Width = ClientSize.Width;
+        options.TabIndex = 1;
+        AddFolder("Game folder", game, 12);
+        AddFolder("Recordings", output, 56);
+        correction.SetBounds(148, 98, options.Width - 166, 30);
+        correction.Anchor |= AnchorStyles.Right;
+        correction.Text = "Use the installed Michigan 18 profile for gate timing and distance";
+        correction.Checked = true;
+        timing.Bounds = correction.Bounds;
+        timing.Anchor = correction.Anchor;
+        options.Controls.AddRange(new Control[] { correction, timing });
+    }
+
+    private void SetRecording(bool active)
+    {
+        // Read-only fields keep saved paths legible and selectable while driving.
+        game.ReadOnly = output.ReadOnly = active;
+        game.ForeColor = output.ForeColor = active ? RecorderTheme.Secondary : Color.White;
+        foreach (Control control in options.Controls)
+            if (control is Button) control.Enabled = !active;
+        correction.Visible = !active;
+        timing.Text = correction.Checked ? "Michigan 18 profile enabled where available" : "Using native Assetto Corsa timing";
+        timing.Visible = active;
+        start.Enabled = !active;
+        stop.Enabled = active;
+    }
+
     private void AddFolder(string name, TextBox field, int top)
     {
-        var label = new Label { Text = name };
-        label.SetBounds(0, top + 4, 110, 26);
-        field.SetBounds(113, top, 435, 28);
+        var label = RecorderTheme.Caption(name, 10, Color.White);
+        label.SetBounds(16, top, 126, 34);
+        var border = new Panel { Padding = new Padding(1), BackColor = RecorderTheme.Border };
+        border.SetBounds(148, top, options.Width - 296, 34);
+        border.Anchor |= AnchorStyles.Right;
+        var inset = new Panel { Dock = DockStyle.Fill, Padding = new Padding(9, 6, 9, 0), BackColor = RecorderTheme.Background };
+        field.BorderStyle = BorderStyle.None;
+        field.Dock = DockStyle.Fill;
+        field.BackColor = inset.BackColor;
+        field.ForeColor = Color.White;
         field.AccessibleName = name;
-        var browse = new Button { Text = "Browse..." };
-        browse.SetBounds(555, top - 1, 90, 29);
+        field.Enter += (s, e) => border.BackColor = RecorderTheme.Yellow;
+        field.Leave += (s, e) => border.BackColor = RecorderTheme.Border;
+        inset.Controls.Add(field);
+        border.Controls.Add(inset);
+        var browse = new RecorderButton("Browse", Symbol.Folder, 118) { AccessibleName = "Browse " + name };
+        browse.SetBounds(options.Width - 136, top, 118, 34);
+        browse.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         browse.Click += (sender, args) =>
         {
             using (var picker = new FolderBrowserDialog { Description = name, SelectedPath = field.Text })
                 if (picker.ShowDialog(this) == DialogResult.OK) field.Text = picker.SelectedPath;
         };
-        options.Controls.AddRange(new Control[] { label, field, browse });
+        options.Controls.AddRange(new Control[] { label, border, browse });
     }
 
     private string OutputFolder()
@@ -131,14 +238,23 @@ internal sealed class DirectWindow : Form
                 string text = item["text"];
                 if (item["event"] == "saved")
                 {
-                    saved.Text = "Saved: " + text;
+                    count.Text = (++runs).ToString();
+                    const string separator = "  |  ";
+                    int split = text.IndexOf(separator, StringComparison.Ordinal);
+                    lastTime.Text = split > 0 ? text.Substring(0, split) : "\u2014";
+                    saved.Text = "Saved: " + (split > 0 ? text.Substring(split + separator.Length) : text);
+                    saved.ForeColor = RecorderTheme.Success;
                     viewer.Enabled = true;
-                    Note(saved.Text);
+                    Note("Saved: " + text);
                 }
                 else
                 {
                     if (item["event"] == "status" && stop.Enabled) status.Text = text;
-                    if (item["event"] == "error") saved.Text = "Save pending. See activity below.";
+                    if (item["event"] == "error")
+                    {
+                        saved.ForeColor = RecorderTheme.Warning;
+                        saved.Text = "Save pending. See session activity.";
+                    }
                     if (log.Lines.Length == 0 || !log.Text.EndsWith(text + Environment.NewLine)) Note(text);
                 }
             }
@@ -158,11 +274,16 @@ internal sealed class DirectWindow : Form
                 throw new ArgumentException("Select the Assetto Corsa folder containing content\\tracks.");
             var config = new { game = root, recordings_dir = destination, mode = mode };
             File.WriteAllText(preferences, new JavaScriptSerializer().Serialize(config));
-            options.Enabled = start.Enabled = false;
             status.Text = "Connecting to Assetto Corsa...";
             saved.Text = "No completed runs saved this session.";
+            saved.ForeColor = RecorderTheme.Secondary;
+            runs = 0;
+            count.Text = "0";
+            lastTime.Text = "\u2014";
+            viewer.Enabled = false;
             process = Program.Backend(Receive, Receive, root, destination, mode);
-            stop.Enabled = true;
+            SetRecording(true);
+            live.Start();
             await Task.Run(() => process.WaitForExit());
             status.Text = process.ExitCode == 0 ? "Stopped" : "Recorder stopped. Check the activity below.";
         }
@@ -173,10 +294,10 @@ internal sealed class DirectWindow : Form
         }
         finally
         {
+            live.Stop();
             if (process != null) process.Dispose();
             process = null;
-            stop.Enabled = false;
-            options.Enabled = start.Enabled = true;
+            SetRecording(false);
             if (closing) Close();
         }
     }
@@ -186,6 +307,7 @@ internal sealed class DirectWindow : Form
         if (!stop.Enabled || process == null) return;
         status.Text = "Stopping and finishing pending saves...";
         stop.Enabled = false;
+        live.Stop();
         try { process.StandardInput.Close(); }
         catch (IOException error) { Note(error.Message); }
     }

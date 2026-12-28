@@ -4,7 +4,6 @@ import io
 import json
 import os
 from pathlib import Path
-import shutil
 import struct
 import subprocess
 import tempfile
@@ -315,8 +314,27 @@ class SetupRegressionTests(unittest.TestCase):
                 install(game, tool, recordings)
         self.assertEqual(json.loads(settings.read_bytes())['prepared'], str(prepared))
 
-    def test_fresh_save_banner_survives_versioned_and_transition_statuses(self):
+    def run_window_test(self, harness, direct):
         compiler = Path(os.environ['WINDIR']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+        output = self.root / (harness.stem + '.exe')
+        sources = ['Setup.cs', 'RecorderTheme.cs']
+        if direct:
+            sources.extend(['DirectWindow.cs', 'LiveTelemetry.cs'])
+        references = ('System.Windows.Forms', 'System.Drawing', 'System.Web.Extensions',
+                      'System.IO.Compression', 'System.IO.Compression.FileSystem', 'Microsoft.CSharp')
+        for command in (
+            [str(compiler), '/nologo', '/main:' + harness.stem, '/out:' + str(output),
+             *('/reference:' + name + '.dll' for name in references),
+             *(str(Path(__file__).with_name(name)) for name in sources), str(harness)],
+            [str(output)],
+        ):
+            result = subprocess.run(command, cwd=self.root, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_direct_window_controls_saved_summary_and_live_preview(self):
+        self.run_window_test(Path(__file__).parent / 'tests' / 'DirectWindowTests.cs', direct=True)
+
+    def test_fresh_save_banner_survives_versioned_and_transition_statuses(self):
         harness = self.root / 'RecorderUiTest.cs'
         harness.write_text(r'''
 using System;
@@ -360,21 +378,9 @@ internal static class RecorderUiTest
     }
 }
 ''', encoding='utf-8')
-        source = self.root / 'Setup.cs'
-        shutil.copyfile(Path(__file__).with_name('Setup.cs'), source)
-        output = self.root / 'RecorderUiTest.exe'
-        references = ('System.Windows.Forms', 'System.Drawing', 'System.Web.Extensions',
-                      'System.IO.Compression', 'System.IO.Compression.FileSystem', 'Microsoft.CSharp')
-        for command in (
-            [str(compiler), '/nologo', '/main:RecorderUiTest', '/out:' + str(output),
-             *('/reference:' + name + '.dll' for name in references), str(source), str(harness)],
-            [str(output)],
-        ):
-            result = subprocess.run(command, capture_output=True, text=True, timeout=30)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.run_window_test(harness, direct=False)
 
     def test_viewer_button_enables_after_save_and_missing_viewer_explains_recovery(self):
-        compiler = Path(os.environ['WINDIR']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
         harness = self.root / 'ViewerButtonTest.cs'
         harness.write_text(r'''
 using System;
@@ -420,20 +426,7 @@ internal static class ViewerButtonTest
     }
 }
 ''', encoding='utf-8')
-        source = self.root / 'Setup.cs'
-        shutil.copyfile(Path(__file__).with_name('Setup.cs'), source)
-        direct = self.root / 'DirectWindow.cs'
-        shutil.copyfile(Path(__file__).with_name('DirectWindow.cs'), direct)
-        output = self.root / 'ViewerButtonTest.exe'
-        references = ('System.Windows.Forms', 'System.Drawing', 'System.Web.Extensions',
-                      'System.IO.Compression', 'System.IO.Compression.FileSystem', 'Microsoft.CSharp')
-        for command in (
-            [str(compiler), '/nologo', '/main:ViewerButtonTest', '/out:' + str(output),
-             *('/reference:' + name + '.dll' for name in references), str(source), str(direct), str(harness)],
-            [str(output)],
-        ):
-            result = subprocess.run(command, capture_output=True, text=True, timeout=30)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.run_window_test(harness, direct=True)
 
 
 if __name__ == '__main__':

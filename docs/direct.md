@@ -13,6 +13,14 @@ Use **AC-Telemetry-Recorder-Pilot.exe** on 64-bit Windows with Assetto Corsa in 
 
 The optional Viewer button uses `%LOCALAPPDATA%\Programs\AC Telemetry Viewer\AC Telemetry Viewer.exe`, the entry point created by the Viewer installer. The Viewer remains independently installable, updatable and removable.
 
+### Reading the dashboard
+
+![Recorder preview with simulated Michigan 18 data](recorder-preview.png)
+
+The preview uses synthetic readings and an example save path. **Runs saved** counts successful saves since the last **Start recording**, including any queued files recovered for that destination. **Last run** shows the duration of the most recent save. The full paths remain in **Session activity**.
+
+**Live telemetry** shows the last ten seconds of speed in km/h and pedal inputs as percentages. Speed scales to fit the trace. Both pedals use a fixed 0–100% scale. The window reads the [live snapshot](#read-only-live-samples) up to five times per second. Dashes mean there is no fresh reading in the ready or recording state. The preview does not control capture or write to the export files.
+
 ### Incomplete attempts
 
 After a stop or interruption, the Recorder keeps the three most recent incomplete attempts with at least two samples per destination in `%LOCALAPPDATA%\UBCO Motorsports\Michigan Telemetry\direct-pending\<destination key>\recovery`. The activity log shows the path. Copy a `*.partial.csv` elsewhere to keep it. These raw samples are for inspection only. They have no completed timing result and stay out of the Viewer. Recovery requires the Recorder to finish writing and does not cover a sudden process or power loss.

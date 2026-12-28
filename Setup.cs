@@ -312,6 +312,7 @@ internal sealed class SetupWindow : Form
         Controls.Add(status);
         ButtonAction(install, "Set Up", 24, async () => await Install());
         ButtonAction(undo, "Undo Setup", 133, async () => await Undo());
+        RecorderTheme.Apply(this, install);
         AcceptButton = install;
         Shown += async (sender, args) => await Perform(async () =>
         {
@@ -473,6 +474,7 @@ internal sealed class SetupCompleteWindow : Form
         close.SetBounds(365, 114, 86, 31);
         close.Click += (sender, args) => Close();
         Controls.Add(close);
+        RecorderTheme.Apply(this, launch);
         AcceptButton = launch;
         CancelButton = close;
     }
@@ -518,17 +520,17 @@ internal sealed class RecordingWindow : Form
         log.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
         Controls.Add(log);
         lastRun.Text = "Last saved run: none yet";
-        lastRun.SetBounds(23, 279, 365, 24);
+        lastRun.SetBounds(23, 279, 305, 24);
         lastRun.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(lastRun);
         lastFile.AutoEllipsis = true;
-        lastFile.SetBounds(23, 305, 365, 25);
+        lastFile.SetBounds(23, 305, 305, 25);
         lastFile.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
         Controls.Add(lastFile);
         viewer.Text = "Open in Telemetry Viewer";
         viewer.AccessibleName = "Open in Telemetry Viewer";
         viewer.Enabled = false;
-        viewer.SetBounds(400, 284, 142, 31);
+        viewer.SetBounds(339, 284, 203, 31);
         viewer.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
         viewer.Click += (sender, args) =>
         {
@@ -578,6 +580,7 @@ internal sealed class RecordingWindow : Form
             catch (Exception error) { Add(error.Message); }
         };
         Controls.Add(stop);
+        RecorderTheme.Apply(this, start);
         Shown += async (sender, args) => await StartRecording();
     }
 
