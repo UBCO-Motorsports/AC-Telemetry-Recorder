@@ -10,7 +10,7 @@ internal static class RecorderTheme
     internal static readonly Color Background = Hex("#090F1D"), Panel = Hex("#0D1930"),
         Header = Hex("#21366F"), Toolbar = Hex("#283E80"), Input = Hex("#142443"),
         Edge = Hex("#92A8CD"), Secondary = Hex("#C0CEE5"), Border = Hex("#687DA1"),
-        Grid = Hex("#334363"), Accent = Hex("#32D0E6"), Success = Hex("#83E5AC"),
+        Grid = Hex("#334363"), Accent = Hex("#28CCFF"), Success = Hex("#83E5AC"),
         Warning = Hex("#FFA39B"),
         Disabled = Hex("#192742"), Stop = Hex("#C42A38");
 
