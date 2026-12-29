@@ -18,7 +18,7 @@ internal sealed class RunReview : Panel
     private readonly Action<string> note;
     private readonly Label question = RecorderTheme.Caption("", 11, Color.White);
     private readonly Label detail = RecorderTheme.Caption("", 10, RecorderTheme.Secondary);
-    private readonly Button keep = ActionButton("Keep run", RecorderTheme.Yellow, RecorderTheme.Background);
+    private readonly Button keep = ActionButton("Keep run", RecorderTheme.Accent, RecorderTheme.Background);
     private readonly Button discard = ActionButton("Discard", RecorderTheme.Input, Color.White);
     internal bool Busy { get; private set; }
     internal event Action Finished;

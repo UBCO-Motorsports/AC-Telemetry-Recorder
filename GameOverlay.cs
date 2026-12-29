@@ -88,7 +88,7 @@ internal sealed class GameOverlay : Form
     {
         toggle.SetCaptureState(active, stopping);
         string message;
-        Color ink = RecorderTheme.Yellow;
+        Color ink = RecorderTheme.Accent;
         if (stopping) message = "Finishing saves";
         else if (status.StartsWith("Cannot") || status.StartsWith("Recorder stopped.") || status.StartsWith("Check"))
         {

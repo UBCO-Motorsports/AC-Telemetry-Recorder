@@ -79,7 +79,7 @@ internal sealed class RecordingHotkey : Button
     {
         Text = controller.Learning ? "Press key or button" : button != "" ? "Controller button " + ControllerInput.ButtonNumber(button)
             : shortcut == Keys.None ? "Set hotkey" : Display(shortcut);
-        BackColor = controller.Learning ? RecorderTheme.Yellow : RecorderTheme.Input;
+        BackColor = controller.Learning ? RecorderTheme.Accent : RecorderTheme.Input;
         bool busy = !controller.Learning && Preference != "" && !registered;
         ForeColor = controller.Learning ? RecorderTheme.Background : busy ? RecorderTheme.Warning : Color.White;
         if (busy) Text += " (busy)";

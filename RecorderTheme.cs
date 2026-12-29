@@ -10,7 +10,7 @@ internal static class RecorderTheme
     internal static readonly Color Background = Hex("#090F1D"), Panel = Hex("#0D1930"),
         Header = Hex("#21366F"), Toolbar = Hex("#283E80"), Input = Hex("#142443"),
         Edge = Hex("#92A8CD"), Secondary = Hex("#C0CEE5"), Border = Hex("#687DA1"),
-        Grid = Hex("#334363"), Yellow = Hex("#FFDA22"), Success = Hex("#83E5AC"),
+        Grid = Hex("#334363"), Accent = Hex("#32D0E6"), Success = Hex("#83E5AC"),
         Warning = Hex("#FFA39B"),
         Disabled = Hex("#192742"), Stop = Hex("#C42A38");
 
@@ -45,7 +45,7 @@ internal static class RecorderTheme
             {
                 button.FlatStyle = FlatStyle.Flat;
                 button.FlatAppearance.BorderColor = Edge;
-                button.BackColor = button == primary ? Yellow : Input;
+                button.BackColor = button == primary ? Accent : Input;
                 button.ForeColor = button == primary ? Background : Color.White;
             }
             if (item is TextBox)
@@ -211,7 +211,7 @@ internal sealed class RecorderButton : Button
     {
         bool record = symbol == Symbol.Record;
         Color ink = !Enabled ? RecorderTheme.Edge : record ? RecorderTheme.Background : Color.White;
-        Color fill = !Enabled ? RecorderTheme.Disabled : record ? RecorderTheme.Yellow :
+        Color fill = !Enabled ? RecorderTheme.Disabled : record ? RecorderTheme.Accent :
             symbol == Symbol.Stop ? RecorderTheme.Stop : RecorderTheme.Input;
         if (Enabled && (hover || pressed))
             fill = pressed ? ControlPaint.Dark(fill, .08f) : ControlPaint.Light(fill, .18f);

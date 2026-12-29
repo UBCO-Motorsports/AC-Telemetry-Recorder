@@ -8,7 +8,7 @@ $python = Join-Path $PythonRoot 'python.exe'
 $version = & $python -c 'import struct,sys; print(f"{sys.version_info.major}.{sys.version_info.minor}-{struct.calcsize(chr(80))*8}")'
 if ($version -ne '3.13-64') { throw "Use a 64-bit CPython 3.13 Windows installation." }
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$icon = Join-Path $PSScriptRoot 'michigan-logo.ico'
+$icon = Join-Path $PSScriptRoot 'recorder.ico'
 $outputPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
 $parent = [IO.Path]::GetDirectoryName($outputPath)
 [IO.Directory]::CreateDirectory($parent) | Out-Null

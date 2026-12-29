@@ -19,7 +19,7 @@ internal sealed class DirectWindow : RecorderFrame
     private readonly Label status = RecorderTheme.Caption("Stopped", 14, Color.White);
     private readonly Label saved = new Label { AutoEllipsis = true, UseMnemonic = false };
     private readonly Label count = RecorderTheme.Caption("0", 15, Color.White);
-    private readonly Label lastTime = RecorderTheme.Caption("\u2014", 15, RecorderTheme.Yellow);
+    private readonly Label lastTime = RecorderTheme.Caption("\u2014", 15, RecorderTheme.Accent);
     private readonly Panel options = new Panel { Height = 146, Dock = DockStyle.Top };
     private readonly LiveTelemetry live = new LiveTelemetry();
     private readonly string preferences = Path.Combine(Program.Home, "direct-settings.json");
@@ -162,7 +162,7 @@ internal sealed class DirectWindow : RecorderFrame
             if (text.StartsWith("Recording ") || text.StartsWith("Ready")) status.ForeColor = RecorderTheme.Success;
             else if (text.StartsWith("Cannot") || text.StartsWith("Check") || text.StartsWith("Recorder stopped."))
                 status.ForeColor = RecorderTheme.Warning;
-            else status.ForeColor = text == "Stopped" ? RecorderTheme.Secondary : RecorderTheme.Yellow;
+            else status.ForeColor = text == "Stopped" ? RecorderTheme.Secondary : RecorderTheme.Accent;
             dot.Invalidate();
         };
         saved.SetBounds(41, 44, strip.Width - 363, 26);
@@ -257,7 +257,7 @@ internal sealed class DirectWindow : RecorderFrame
         field.BackColor = inset.BackColor;
         field.ForeColor = Color.White;
         field.AccessibleName = name;
-        field.Enter += (s, e) => border.BackColor = RecorderTheme.Yellow;
+        field.Enter += (s, e) => border.BackColor = RecorderTheme.Accent;
         field.Leave += (s, e) => border.BackColor = RecorderTheme.Border;
         inset.Controls.Add(field);
         border.Controls.Add(inset);

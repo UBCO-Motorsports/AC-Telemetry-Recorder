@@ -136,7 +136,7 @@ internal sealed class LiveTelemetry : Control
         var latest = history.Count > 0 ? history[history.Count - 1] : null;
         string value = latest == null ? "\u2014" : read(latest.sample).ToString("0.0");
         TextRenderer.DrawText(g, value, valueFont, new Point(left + 12, 36),
-            latest == null ? RecorderTheme.Edge : RecorderTheme.Yellow);
+            latest == null ? RecorderTheme.Edge : RecorderTheme.Accent);
 
         var plot = Rectangle.FromLTRB(left + 122, 16, right - 18, Height - 16);
         if (plot.Width <= 0) return;
@@ -148,8 +148,8 @@ internal sealed class LiveTelemetry : Control
                 g.DrawLine(grid, plot.Left, plot.Y + plot.Height * i / 2, plot.Right, plot.Y + plot.Height * i / 2);
         }
         if (latest == null) return;
-        using (var line = new Pen(RecorderTheme.Yellow, 2))
-        using (var dot = new SolidBrush(RecorderTheme.Yellow))
+        using (var line = new Pen(RecorderTheme.Accent, 2))
+        using (var dot = new SolidBrush(RecorderTheme.Accent))
         {
             var state = g.Save();
             g.SmoothingMode = SmoothingMode.AntiAlias;
