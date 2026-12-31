@@ -10,6 +10,7 @@ internal sealed class GameOverlay : Form
 {
     private readonly Timer timer = new Timer { Interval = 250 };
     private readonly Label state = RecorderTheme.Caption("Recorder off", 10, RecorderTheme.Secondary);
+    private readonly Label lap = RecorderTheme.Caption("", 9, RecorderTheme.Secondary);
     private readonly RecorderButton toggle = new RecorderButton("Start recording", Symbol.Record, 174, false);
     private readonly Func<Rectangle?> foreground;
 
@@ -22,14 +23,16 @@ internal sealed class GameOverlay : Form
         TopMost = true;
         BackColor = RecorderTheme.Background;
         Text = "AC Telemetry Recorder overlay";
-        ClientSize = new Size(348, 96);
+        ClientSize = new Size(348, 142);
         Padding = new Padding(2);
         DoubleBuffered = true;
         state.SetBounds(5, 40, 155, 48);
         state.TextAlign = ContentAlignment.MiddleCenter;
         toggle.Location = new Point(162, 47);
         toggle.Click += (s, e) => onToggle();
-        Controls.AddRange(new Control[] { new RecorderBanner(), state, toggle });
+        lap.SetBounds(6, 89, 336, 47);
+        lap.TextAlign = ContentAlignment.MiddleCenter;
+        Controls.AddRange(new Control[] { new RecorderBanner(), state, toggle, lap });
         timer.Tick += (s, e) => RefreshPosition();
     }
 
@@ -82,6 +85,12 @@ internal sealed class GameOverlay : Form
         var location = new Point(area.Value.Right - Width - 16, area.Value.Top + 16);
         if (Location != location) Location = location;
         if (!Visible) Show();
+    }
+
+    internal void UpdateLap(string times, string warning)
+    {
+        lap.Text = times + (String.IsNullOrEmpty(warning) ? "" : "\n" + warning);
+        lap.ForeColor = String.IsNullOrEmpty(warning) ? RecorderTheme.Secondary : RecorderTheme.Warning;
     }
 
     internal void UpdateState(string status, bool active, bool stopping)

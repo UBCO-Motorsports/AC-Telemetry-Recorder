@@ -17,6 +17,7 @@ internal sealed class LiveTelemetry : Control
     private readonly string path = Path.Combine(Program.Home, "direct-live.json");
     private readonly Font nameFont = RecorderTheme.Bold(10), valueFont = RecorderTheme.Bold(18);
     private long started;
+    internal event Action<string, string> LapChanged;
 
     private sealed class Snapshot
     {
@@ -25,10 +26,15 @@ internal sealed class LiveTelemetry : Control
         public string session_id { get; set; }
         public long utc_ns { get; set; }
         public Sample sample { get; set; }
+        public double? last_lap_s { get; set; }
+        public double? best_lap_s { get; set; }
+        public double? live_delta_s { get; set; }
+        public string health { get; set; }
     }
 
     private sealed class Sample
     {
+        public long? utc_ns { get; set; }
         public int graphics_id { get; set; }
         public int physics_id { get; set; }
         public double? speed { get; set; }
@@ -59,6 +65,7 @@ internal sealed class LiveTelemetry : Control
     internal void Stop()
     {
         timer.Stop();
+        if (LapChanged != null) LapChanged("", "");
         ClearPreview();
     }
 
@@ -86,13 +93,20 @@ internal sealed class LiveTelemetry : Control
     {
         Snapshot next = ReadSnapshot();
         Sample s = next == null ? null : next.sample;
-        if (s == null || next.schema_version != 1 || (next.state != "ready" && next.state != "recording")
-            || next.utc_ns < started || next.utc_ns > now || now - next.utc_ns > 1000000000L
+        bool fresh = next != null && next.schema_version == 1 && next.utc_ns >= started &&
+            next.utc_ns <= now + 50000000L && now - next.utc_ns <= 1000000000L;
+        if (!fresh || s == null || (next.state != "ready" && next.state != "recording")
+            || s.utc_ns > now + 50000000L || s.utc_ns < now - 1000000000L
             || !(s.speed >= 0 && s.speed < 1500 && s.gas >= 0 && s.gas <= 1 && s.brake >= 0 && s.brake <= 1))
         {
+            if (LapChanged != null) LapChanged("", fresh ? next.health : "");
             ClearPreview();
             return;
         }
+        if (LapChanged != null)
+            LapChanged("Last " + LapTime(next.last_lap_s) + "   Best " + LapTime(next.best_lap_s) +
+                "   \u0394 " + (next.live_delta_s.HasValue ? next.live_delta_s.Value.ToString("+0.000;-0.000;0.000") + "s" : "\u2014"),
+                next.health);
         if (history.Count > 0)
         {
             var last = history[history.Count - 1];
@@ -106,6 +120,11 @@ internal sealed class LiveTelemetry : Control
         AccessibleDescription = String.Format("Speed {0:0.0} km/h, throttle {1:0}%, brake {2:0}%",
             s.speed, s.gas * 100, s.brake * 100);
         Invalidate();
+    }
+
+    private static string LapTime(double? value)
+    {
+        return value.HasValue ? value.Value.ToString("0.000") + "s" : "\u2014";
     }
 
     private void ClearPreview()

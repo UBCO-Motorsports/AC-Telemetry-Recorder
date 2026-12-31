@@ -41,6 +41,27 @@ internal sealed class ControllerInput
     private static extern int HidP_GetUsages(int type, ushort page, ushort collection,
         [Out] ushort[] usages, ref uint count, byte[] descriptor, byte[] report, uint length);
 
+    // Windows hidpi.h. Use the descriptor's input button capabilities, not packet data,
+    // to decide whether byte zero is a report ID.
+    [StructLayout(LayoutKind.Explicit, Size = 64)]
+    private struct Caps
+    {
+        [FieldOffset(4)] internal ushort ReportLength;
+        [FieldOffset(46)] internal ushort ButtonCount;
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 72)]
+    internal struct ButtonCaps
+    {
+        [FieldOffset(0)] internal ushort Page;
+        [FieldOffset(2)] internal byte ReportId;
+    }
+
+    [DllImport("hid.dll")]
+    private static extern int HidP_GetCaps(byte[] descriptor, out Caps caps);
+    [DllImport("hid.dll")]
+    private static extern int HidP_GetButtonCaps(int type, [Out] ButtonCaps[] buttons, ref ushort count, byte[] descriptor);
+
     private readonly Dictionary<IntPtr, Reader> devices = new Dictionary<IntPtr, Reader>();
     private readonly Func<IntPtr, bool, bool> subscribe;
     private byte[] packet = new byte[1024];
@@ -96,6 +117,10 @@ internal sealed class ControllerInput
         if (descriptor == null) return null;
         uint capacity = HidP_MaxUsageListLength(0, ButtonPage, descriptor);
         if (capacity == 0 || capacity > ushort.MaxValue) return null;
+        Caps caps;
+        if (HidP_GetCaps(descriptor, out caps) != Success || caps.ButtonCount == 0) return null;
+        var buttons = new ButtonCaps[caps.ButtonCount];
+        if (HidP_GetButtonCaps(0, buttons, ref caps.ButtonCount, descriptor) != Success) return null;
         var path = Info(device, DeviceName);
         if (path == null) return null;
         // Match the same device across launches without storing its Windows path.
@@ -103,7 +128,12 @@ internal sealed class ControllerInput
         using (var sha = SHA256.Create())
         {
             var digest = sha.ComputeHash(Encoding.UTF8.GetBytes(name));
-            return new Reader(BitConverter.ToString(digest, 0, 16).Replace("-", ""), descriptor, capacity);
+            return new Reader(BitConverter.ToString(digest, 0, 16).Replace("-", ""), buttons,
+                caps.ReportLength, capacity, (report, usages) => {
+                    uint count = (uint)usages.Length;
+                    return HidP_GetUsages(0, ButtonPage, 0, usages, ref count, descriptor, report,
+                        (uint)report.Length) == Success ? (int)count : -1;
+                });
         }
     }
 
@@ -162,29 +192,40 @@ internal sealed class ControllerInput
         }
     }
 
-    private sealed class Reader
+    internal sealed class Reader
     {
         private readonly string token;
-        private readonly byte[] descriptor;
+        private readonly HashSet<byte> reports = new HashSet<byte>();
+        private readonly Func<byte[], ushort[], int> decode;
+        private readonly int reportLength;
         private readonly ushort[] usages;
         private readonly Dictionary<byte, Buttons> states = new Dictionary<byte, Buttons>();
         private byte[] report;
 
-        internal Reader(string token, byte[] descriptor, uint capacity)
+        internal Reader(string token, ButtonCaps[] caps, int reportLength, uint capacity, Func<byte[], ushort[], int> decode)
         {
-            this.token = token; this.descriptor = descriptor; usages = new ushort[capacity];
+            this.token = token;
+            this.reportLength = reportLength;
+            this.decode = decode;
+            usages = new ushort[capacity];
+            foreach (var cap in caps) if (cap.Page == ButtonPage) reports.Add(cap.ReportId);
         }
 
         internal void Read(byte[] packet, int offset, int length, bool learning, Action<string> pressed)
         {
-            if (report == null || report.Length != length) report = new byte[length];
-            Buffer.BlockCopy(packet, offset, report, 0, length);
-            uint count = (uint)usages.Length;
-            if (HidP_GetUsages(0, ButtonPage, 0, usages, ref count, descriptor, report, (uint)length) != Success)
-                return;
+            byte id = reports.Contains(0) ? (byte)0 : packet[offset];
+            if (!reports.Contains(id)) return;
+            // HidP expects a leading zero for unnumbered reports even when a driver omits it.
+            int pad = id == 0 && length + 1 == reportLength ? 1 : 0;
+            if (length + pad != reportLength) return;
+            if (report == null) report = new byte[reportLength];
+            report[0] = 0;
+            Buffer.BlockCopy(packet, offset, report, pad, length);
+            int count = decode(report, usages);
+            if (count < 0) return;
             Buttons buttons;
-            if (!states.TryGetValue(report[0], out buttons))
-                states[report[0]] = buttons = new Buttons(token, report[0]);
+            if (!states.TryGetValue(id, out buttons))
+                states[id] = buttons = new Buttons(token, id);
             buttons.Update(usages, (int)count, learning, pressed);
         }
     }

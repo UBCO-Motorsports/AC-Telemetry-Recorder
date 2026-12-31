@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -18,6 +19,7 @@ internal sealed class RunReview : Panel
     private readonly Action<string> note;
     private readonly Label question = RecorderTheme.Caption("", 11, Color.White);
     private readonly Label detail = RecorderTheme.Caption("", 10, RecorderTheme.Secondary);
+    private readonly Button cleanup = ActionButton("Cleanup", RecorderTheme.Input, Color.White);
     private readonly Button keep = ActionButton("Keep run", RecorderTheme.Accent, RecorderTheme.Background);
     private readonly Button discard = ActionButton("Discard", RecorderTheme.Input, Color.White);
     internal bool Busy { get; private set; }
@@ -31,15 +33,17 @@ internal sealed class RunReview : Panel
         Width = 800;
         Visible = false;
         BackColor = RecorderTheme.Input;
-        question.SetBounds(16, 5, 518, 24);
-        detail.SetBounds(16, 28, 518, 24);
+        question.SetBounds(16, 5, 406, 24);
+        detail.SetBounds(16, 28, 406, 24);
         question.Anchor = detail.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
+        cleanup.SetBounds(434, 11, 104, 36);
+        cleanup.Click += (s, e) => ShowCleanup();
         keep.SetBounds(548, 11, 114, 36);
         discard.SetBounds(672, 11, 112, 36);
-        keep.Anchor = discard.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        cleanup.Anchor = keep.Anchor = discard.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         keep.Click += async (s, e) => await Decide(true);
         discard.Click += async (s, e) => await Decide(false);
-        Controls.AddRange(new Control[] { question, detail, keep, discard });
+        Controls.AddRange(new Control[] { question, detail, cleanup, keep, discard });
     }
 
     private static Button ActionButton(string title, Color background, Color ink)
@@ -100,6 +104,65 @@ internal sealed class RunReview : Panel
         }
     }
 
+    internal long PendingBytes()
+    {
+        long total = 0;
+        foreach (var path in pending)
+        {
+            var info = new FileInfo(path);
+            if (info.Exists) total += info.Length;
+        }
+        return total;
+    }
+
+    private void ShowCleanup()
+    {
+        if (Busy || pending.Count == 0) return;
+        try
+        {
+            using (var form = new Form { Text = "Pending interrupted runs", ClientSize = new Size(650, 320),
+                StartPosition = FormStartPosition.CenterParent, Font = Font, MinimizeBox = false, MaximizeBox = false })
+            {
+                var list = new ListBox { Dock = DockStyle.Fill, HorizontalScrollbar = true, AccessibleName = "Pending runs" };
+                var action = new Button { Text = "Discard selected run...", Dock = DockStyle.Bottom, Height = 36 };
+                var total = new Label { Text = string.Format("{0:N0} bytes pending. Select one run to discard.", PendingBytes()),
+                    Height = 30, Dock = DockStyle.Top };
+                var files = pending.ToArray();
+                foreach (var path in files)
+                {
+                    using (var input = File.OpenRead(path))
+                    {
+                        var header = ReadHeader(input);
+                        list.Items.Add(string.Format("{0}   {1}   {2}   {3:N0} bytes   {4}",
+                            header["started"], header["track"], header["duration"], input.Length, header["reason"]));
+                    }
+                }
+                action.Click += (s, e) =>
+                {
+                    if (list.SelectedIndex < 0 || MessageBox.Show(form, "Permanently discard this unfinished run?\n" +
+                        list.SelectedItem, "Discard run", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                    form.DialogResult = DialogResult.OK;
+                };
+                form.Controls.AddRange(new Control[] { list, total, action });
+                if (form.ShowDialog(this) == DialogResult.OK)
+                {
+                    string path = files[list.SelectedIndex];
+                    Resolve(path, false);
+                    queued.Remove(path);
+                    for (int i = pending.Count; i > 0; i--)
+                    {
+                        string item = pending.Dequeue();
+                        if (item != path) pending.Enqueue(item);
+                    }
+                    note("Discarded unfinished run.");
+                    ShowNext();
+                }
+            }
+        }
+        catch (Exception error) { note("Could not clean up. " + error.Message); }
+    }
+
     private void ShowNext()
     {
         while (pending.Count > 0)
@@ -111,8 +174,8 @@ internal sealed class RunReview : Panel
                     var info = ReadHeader(file);
                     var start = DateTimeOffset.Parse(info["started"], CultureInfo.InvariantCulture).LocalDateTime;
                     question.Text = info["reason"] + " Keep this run?";
-                    detail.Text = string.Format("{0}   |   {1:MMM d, HH:mm:ss}   |   {2}   |   {3} pending",
-                        info["track"], start, info["duration"], pending.Count);
+                    detail.Text = string.Format("{0} pending ({1:N1} KiB) | {2} | {3:MMM d, HH:mm} | {4}",
+                        pending.Count, PendingBytes() / 1024.0, info["track"], start, info["duration"]);
                 }
                 Visible = true;
                 return;
@@ -126,7 +189,7 @@ internal sealed class RunReview : Panel
         Visible = false;
     }
 
-    internal static string Resolve(string path, bool save)
+    internal static string Resolve(string path, bool save, Action<string> delete = null)
     {
         string destination = null;
         if (save)
@@ -142,17 +205,29 @@ internal sealed class RunReview : Panel
                 string temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".tmp");
                 try
                 {
-                    using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
+                    if (File.Exists(destination))
                     {
-                        input.CopyTo(output);
-                        output.Flush(true);
+                        using (var existing = File.OpenRead(destination))
+                        using (var hash = SHA256.Create())
+                            if (input.Length - input.Position != existing.Length ||
+                                !hash.ComputeHash(input).SequenceEqual(hash.ComputeHash(existing)))
+                                throw new IOException("An unrelated partial recording already exists.");
                     }
-                    File.Move(temporary, destination);
+                    else
+                    {
+                        using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
+                        {
+                            input.CopyTo(output);
+                            output.Flush(true);
+                        }
+                        File.Move(temporary, destination);
+                    }
                 }
                 finally { if (File.Exists(temporary)) File.Delete(temporary); }
             }
         }
-        File.Delete(path);
+        if (delete == null) File.Delete(path);
+        else delete(path);
         return destination;
     }
 
@@ -160,7 +235,7 @@ internal sealed class RunReview : Panel
     {
         if (Busy || pending.Count == 0) return;
         Busy = true;
-        keep.Enabled = discard.Enabled = false;
+        cleanup.Enabled = keep.Enabled = discard.Enabled = false;
         string path = pending.Peek();
         string reason = question.Text;
         try
@@ -181,7 +256,7 @@ internal sealed class RunReview : Panel
         finally
         {
             Busy = false;
-            if (!IsDisposed) keep.Enabled = discard.Enabled = true;
+            if (!IsDisposed) cleanup.Enabled = keep.Enabled = discard.Enabled = true;
             if (Finished != null) Finished();
         }
     }

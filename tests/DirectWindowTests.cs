@@ -51,7 +51,10 @@ internal static class DirectWindowTests
             Check(bar.Visible && bar.Right == game.Value.Right - 16 && bar.Top == 116, "Wrong game corner.");
             var action = bar.Controls.OfType<Button>().Single();
             Check(bar.Controls.OfType<RecorderBanner>().Single().Controls.Count == 0, "Expected compact banner.");
-            var state = bar.Controls.OfType<Label>().Single();
+            var state = bar.Controls.OfType<Label>().Single(l => l.Text == "Recorder off");
+            bar.UpdateLap("Last 64.001s", "Dropped samples");
+            Check(bar.Controls.OfType<Label>().Any(l => l.Text.Contains("Dropped samples") &&
+                  l.Text.Contains("64.001")), "Missing lap metrics.");
             var click = typeof(Button).GetMethod("OnClick", Members);
             Check(action.Enabled && action.Text == "Start recording" && !action.CanSelect, "Unexpected start control.");
             click.Invoke(action, new object[] { EventArgs.Empty });
@@ -151,6 +154,36 @@ internal static class DirectWindowTests
         }
     }
 
+    private static void ReplayRawReports()
+    {
+        // Synthetic raw reports with a single button bit. Substitute only the Windows
+        // usage parser so the production framing, report routing and edges are exercised.
+        var single = new byte[][] {
+            new byte[] { 0 }, new byte[] { 1 }, new byte[] { 1 }, new byte[] { 0 }, new byte[] { 1 }
+        };
+        var multi = new byte[][] {
+            new byte[] { 2, 0 }, new byte[] { 5, 0 }, new byte[] { 2, 1 }, new byte[] { 5, 1 },
+            new byte[] { 2, 1 }, new byte[] { 5, 0 }, new byte[] { 2, 1 }, new byte[] { 5, 1 }
+        };
+        foreach (var fixture in new[] { single, multi })
+        {
+            bool numbered = fixture == multi;
+            var caps = (numbered ? new byte[] { 2, 5 } : new byte[] { 0 })
+                .Select(id => new ControllerInput.ButtonCaps { Page = 9, ReportId = id }).ToArray();
+            var events = new System.Collections.Generic.List<string>();
+            var reader = new ControllerInput.Reader("TEST", caps, 2, 1, (report, usages) =>
+            {
+                Check(numbered || report[0] == 0, "Unnumbered report needs zero prefix.");
+                usages[0] = 1;
+                return report[1] & 1;
+            });
+            foreach (var raw in fixture) reader.Read(raw, 0, raw.Length, false, events.Add);
+            var expected = numbered ? new[] { "hid:TEST:02:1", "hid:TEST:05:1", "hid:TEST:05:1" }
+                                    : new[] { "hid:TEST:00:1", "hid:TEST:00:1" };
+            Check(events.SequenceEqual(expected), "Raw report edge or report ID mismatch.");
+        }
+    }
+
     private static void CheckControllerAndKeys()
     {
         bool watching = false;
@@ -222,6 +255,8 @@ internal static class DirectWindowTests
         Check(review.Visible && review.Controls.OfType<Label>().Any(l => l.Text.Contains("Lap timer reset.")),
               "No reason for interrupted run.");
         Check(File.Exists(file) && !Directory.Exists(destination), "Run was resolved without asking.");
+        Check(review.PendingBytes() == new FileInfo(file).Length &&
+              review.Controls.OfType<Button>().Any(b => b.Text == "Cleanup"), "Missing cleanup or pending size.");
         var keep = review.Controls.OfType<Button>().Single(b => b.Text == "Keep run");
         File.WriteAllText(destination, "occupied");
         keep.PerformClick();
@@ -233,6 +268,21 @@ internal static class DirectWindowTests
         string saved = Directory.GetFiles(Path.Combine(destination, "Incomplete")).Single();
         Check(!File.Exists(file) && File.ReadAllText(saved) == csv, "Partial CSV was not preserved.");
         Check(Field<Label>(window, "count").Text == "0", "Incomplete attempt counted as complete.");
+        File.WriteAllText(file, header + "\n" + csv);
+        File.Delete(saved);
+        try
+        {
+            RunReview.Resolve(file, true, _ => { throw new IOException("Injected delete failure"); });
+            Check(false, "Expected delete failure.");
+        }
+        catch (IOException) { }
+        Check(File.Exists(file) && File.ReadAllText(saved) == csv, "Missing staged review after failed cleanup.");
+        File.WriteAllText(saved, "other");
+        try { RunReview.Resolve(file, true); Check(false, "Replaced unrelated partial."); }
+        catch (IOException) { }
+        Check(File.Exists(file) && File.ReadAllText(saved) == "other", "Conflict lost data.");
+        File.WriteAllText(saved, csv);
+        Check(RunReview.Resolve(file, true) == saved && !File.Exists(file), "Review retry failed.");
         File.WriteAllText(file, header + "\n" + csv);
         using (var restored = new DirectWindow { Opacity = 0, ShowInTaskbar = false })
         {
@@ -256,6 +306,7 @@ internal static class DirectWindowTests
         typeof(Program).GetField("Home", fields).SetValue(null, Environment.CurrentDirectory);
         typeof(Program).GetField("Settings", fields).SetValue(null, "settings.json");
         CheckOverlay();
+        ReplayRawReports();
         CheckControllerAndKeys();
         using (var window = new DirectWindow(TestHotkey()) { Opacity = 0, ShowInTaskbar = false })
         {
@@ -277,8 +328,7 @@ internal static class DirectWindowTests
             Application.DoEvents();
             Check(window.WindowState == FormWindowState.Normal && maximize.AccessibleName == "Maximize",
                   "Could not restore the Recorder.");
-            Check(typeof(DirectWindow).GetField("viewer", Members) == null &&
-                  typeof(DirectWindow).GetField("correction", Members) == null, "Obsolete controls present.");
+            Check(Field<Button>(window, "openViewer").Enabled, "Viewer action missing.");
             var count = Field<Label>(window, "count");
             var duration = Field<Label>(window, "lastTime");
             var path = Field<TextBox>(window, "output");
@@ -289,11 +339,26 @@ internal static class DirectWindowTests
             Check(toggle.Checked && Field<Panel>(window, "options").Bottom <= Field<LiveTelemetry>(window, "live").Top,
                   "Unexpected overlay default or settings below live telemetry.");
             toggle.Checked = false;
+            path.Text = Path.GetFullPath("chosen recordings");
+            bool launched = false;
+            window.OpenInViewer(() => launched =
+                Program.Paths(File.ReadAllText("direct-settings.json"))["recordings_dir"] == path.Text);
+            Check(launched && Directory.Exists(path.Text), "Viewer started without the selected folder.");
+            var data = Field<System.Collections.Generic.Dictionary<string, string>>(window, "context");
+            data["note"] = "Dry | \"test\"";
+            var encoded = Convert.FromBase64String(window.EncodedContext());
+            Check(Program.Paths(System.Text.Encoding.UTF8.GetString(encoded))["note"] == data["note"],
+                "Run context did not survive the backend argument.");
             CheckHotkey(window);
             CheckReview(window);
 
             var controls = typeof(DirectWindow).GetMethod("SetRecording", Members);
+            var binding = Field<RecordingHotkey>(window, "hotkey");
+            binding.Assign(Keys.R);
             controls.Invoke(window, new object[] { true });
+            binding.Assign(Keys.None);
+            Check(!binding.Enabled && !Field<Button>(window, "clear").Enabled &&
+                  binding.HandleLocalKey(Keys.R, true), "Editing not locked or Stop binding lost.");
             Check(path.Enabled && path.ReadOnly && action.Enabled && action.Text == "Stop recording",
                   "Expected locked folders and a Stop button.");
             Send(window, "{\"event\":\"error\",\"text\":\"Retrying\"}");
@@ -303,14 +368,20 @@ internal static class DirectWindowTests
             Check(count.Text == "1" && duration.Text == "64.321 s", "Save summary missing.");
             Check(Field<Label>(window, "saved").Text.Contains("run.csv"), "Status replaced the saved path.");
             controls.Invoke(window, new object[] { false });
+            Check(binding.Enabled && Field<Button>(window, "clear").Enabled, "Binding remained locked.");
             Check(!path.ReadOnly && action.Enabled && action.Text == "Start recording", "Unexpected state after Stop.");
 
             var live = Field<LiveTelemetry>(window, "live");
             const long now = 1790000000000000000L;
             const string payload = "{\"schema_version\":1,\"state\":\"recording\",\"utc_ns\":1790000000000000000," +
                 "\"sample\":{\"speed\":53.75,\"gas\":0.82,\"brake\":0.05}}";
-            File.WriteAllText("direct-live.json", payload);
+            string stats = null;
+            live.LapChanged += (text, warning) => stats = text + warning;
+            File.WriteAllText("direct-live.json", payload.Replace("\"sample\":", "\"last_lap_s\":64.1," +
+                "\"best_lap_s\":63.2,\"live_delta_s\":-0.4,\"health\":\"Dropped samples\",\"sample\":"));
             live.RefreshPreview(now);
+            Check(stats.Contains("64.100") && stats.Contains("63.200") && stats.Contains("-0.400") &&
+                  stats.Contains("Dropped samples"), "Overlay lost live lap metrics.");
             Check(live.AccessibleDescription == "Speed 53.8 km/h, throttle 82%, brake 5%", "Live units incorrect.");
             live.RefreshPreview(now + 1000000001L);
             Check(live.AccessibleDescription == "No live data", "Stale values remained visible.");

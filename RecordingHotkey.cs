@@ -154,8 +154,18 @@ internal sealed class RecordingHotkey : Button
         ResumeBinding();
     }
 
+    private bool locked;
+
+    internal void LockEditing(bool value)
+    {
+        if (value) CancelEdit();
+        locked = value;
+        Enabled = !value;
+    }
+
     internal void Assign(Keys keys)
     {
+        if (locked) return;
         if (keys != Keys.None && !Valid(keys))
         {
             if (Warning != null) Warning("Try another key or a wheel button. Esc cancels. F12 is reserved.");
@@ -173,7 +183,7 @@ internal sealed class RecordingHotkey : Button
 
     internal void ControllerPressed(string selection)
     {
-        if (!Enabled) return;
+        if (!Enabled && !locked) return;
         if (controller.Learning)
         {
             controller.Learning = false;
@@ -193,7 +203,7 @@ internal sealed class RecordingHotkey : Button
         bool down = GetAsyncKeyState((int)(shortcut & Keys.KeyCode)) < 0;
         bool pressed = down && !wasDown;
         wasDown = down;
-        if (!pressed || !Enabled || !registered || controller.Learning || !GameOverlay.GameBounds().HasValue) return;
+        if (!pressed || (!Enabled && !locked) || !registered || controller.Learning || !GameOverlay.GameBounds().HasValue) return;
         if (GetAsyncKeyState((int)Keys.ControlKey) < 0 || GetAsyncKeyState((int)Keys.Menu) < 0 ||
             GetAsyncKeyState((int)Keys.LWin) < 0 || GetAsyncKeyState((int)Keys.RWin) < 0) return;
         if ((GetAsyncKeyState((int)Keys.ShiftKey) < 0) == ((shortcut & Keys.Shift) != 0) && Toggle != null)
@@ -202,7 +212,7 @@ internal sealed class RecordingHotkey : Button
 
     internal bool HandleLocalKey(Keys keys, bool repeat)
     {
-        if (!registered || controller.Learning || !Enabled || keys != shortcut || !LocalKey(keys)) return false;
+        if (!registered || controller.Learning || (!Enabled && !locked) || keys != shortcut || !LocalKey(keys)) return false;
         if (!repeat && Toggle != null) Toggle();
         return true;
     }
@@ -216,6 +226,7 @@ internal sealed class RecordingHotkey : Button
 
     protected override void OnClick(EventArgs e)
     {
+        if (locked) return;
         base.OnClick(e);
         if (controller.Learning) { CancelEdit(); return; }
         Focus();
@@ -266,7 +277,7 @@ internal sealed class RecordingHotkey : Button
     {
         if (m.Msg == WM_HOTKEY && m.WParam == (IntPtr)Id)
         {
-            if (registered && !controller.Learning && Enabled && button == "" && !LocalKey(shortcut) && Toggle != null)
+            if (registered && !controller.Learning && (Enabled || locked) && button == "" && !LocalKey(shortcut) && Toggle != null)
                 Toggle();
             return;
         }

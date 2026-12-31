@@ -150,6 +150,17 @@ class Course:
         if not 0 <= self.start < self.finish <= self.raw_length:
             raise ValueError('Invalid start/finish order')
         self.scored_geometry_length = self.finish - self.start
+        self._clip_segments()
+
+    def _clip_segments(self):
+        # Clip even the two segments straddling the gates before choosing the nearest point.
+        self.scored_segments = []
+        for segment in self.segments:
+            start, length = segment[-2:]
+            lo = max(0.0, (self.start - start) / length)
+            hi = min(1.0, (self.finish - start) / length)
+            if lo < hi:
+                self.scored_segments.append(segment + (lo, hi))
 
     def gate_station(self, gate):
         if (not isinstance(gate, list) or len(gate) != 2
@@ -180,8 +191,8 @@ class Course:
             raise ValueError('Non-finite world position')
         nearest = float('inf')
         station = 0.0
-        for ax, az, dx, dz, horizontal, start, length in self.segments:
-            t = max(0.0, min(1.0, ((x - ax) * dx + (z - az) * dz) / horizontal))
+        for ax, az, dx, dz, horizontal, start, length, lo, hi in self.scored_segments:
+            t = max(lo, min(hi, ((x - ax) * dx + (z - az) * dz) / horizontal))
             distance = (x - ax - t * dx) ** 2 + (z - az - t * dz) ** 2
             if distance < nearest:
                 nearest = distance

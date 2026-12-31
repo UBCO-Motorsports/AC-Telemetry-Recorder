@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Text;
 using System.Drawing;
 using System.IO;
 using System.Threading.Tasks;
@@ -11,6 +13,9 @@ internal sealed class DirectWindow : RecorderFrame
     private readonly TextBox game = new TextBox(), output = new TextBox(), log = new TextBox();
     private readonly RecorderButton toggle = new RecorderButton("Start recording", Symbol.Record, 188);
     private readonly Button open = new RecorderButton("Open recordings", Symbol.Folder, 188);
+    private readonly Button openViewer = new RecorderButton("Open in Viewer", Symbol.None, 158);
+    private readonly Button editContext = new RecorderButton("Run context", Symbol.None, 144);
+    private readonly Dictionary<string, string> context = new Dictionary<string, string>();
     private readonly RecordingHotkey hotkey;
     private readonly Button clear = new RecorderButton("Clear", Symbol.None, 74) { AccessibleName = "Clear recording hotkey" };
     private readonly CheckBox showOverlay = new CheckBox { Text = "Show in-game overlay", Checked = true };
@@ -25,7 +30,9 @@ internal sealed class DirectWindow : RecorderFrame
     private readonly string preferences = Path.Combine(Program.Home, "direct-settings.json");
     private int runs;
     private Process process;
-    private bool closing, active, stopping;
+    private bool closing, active, stopping, watchingReview, leaveReview;
+    private string unsaved;
+    private string lastFolder;
 
     internal DirectWindow() : this(new RecordingHotkey()) { }
 
@@ -42,6 +49,7 @@ internal sealed class DirectWindow : RecorderFrame
         RecorderTheme.Apply(this);
         BuildSettings();
         overlay = new GameOverlay(ToggleCapture);
+        live.LapChanged += overlay.UpdateLap;
         review = new RunReview(Note);
         review.Finished += () => { if (closing && process == null) Close(); };
         review.VisibleChanged += (s, e) =>
@@ -61,13 +69,19 @@ internal sealed class DirectWindow : RecorderFrame
         hotkey.Warning += Note;
         hotkey.Changed += () =>
         {
-            clear.Enabled = hotkey.Preference.Length != 0;
+            clear.Enabled = !active && hotkey.Preference.Length != 0;
             SaveOptions();
         };
         clear.Click += (s, e) => hotkey.Assign(Keys.None);
         open.Click += (sender, args) =>
         {
             try { Process.Start(new ProcessStartInfo(OutputFolder()) { UseShellExecute = true }); }
+            catch (Exception error) { Note(error.Message); }
+        };
+        editContext.Click += (s, e) => EditContext();
+        openViewer.Click += (s, e) =>
+        {
+            try { OpenInViewer(LaunchViewer); }
             catch (Exception error) { Note(error.Message); }
         };
         string savedHotkey = "";
@@ -89,6 +103,18 @@ internal sealed class DirectWindow : RecorderFrame
             }
         }
         catch (Exception error) { Note("Check the folder choices. " + error.Message); }
+        lastFolder = output.Text;
+        Activated += (s, e) =>
+        {
+            // Respect changes made by the Viewer without replacing an unsaved edit or active destination.
+            if (active || output.Text != lastFolder || !File.Exists(preferences)) return;
+            try
+            {
+                var settings = Program.Paths(File.ReadAllText(preferences));
+                if (settings.ContainsKey("recordings_dir")) output.Text = lastFolder = settings["recordings_dir"];
+            }
+            catch (Exception error) { Note(error.Message); }
+        };
         showOverlay.CheckedChanged += (s, e) =>
         {
             overlay.EnableOverlay(showOverlay.Checked);
@@ -98,10 +124,63 @@ internal sealed class DirectWindow : RecorderFrame
         {
             review.Restore();
             hotkey.Restore(savedHotkey);
-            clear.Enabled = hotkey.Preference.Length != 0;
+            clear.Enabled = !active && hotkey.Preference.Length != 0;
             SyncOverlay();
             overlay.EnableOverlay(showOverlay.Checked);
         };
+    }
+
+    internal void OpenInViewer(Action launch)
+    {
+        SavePreferences(OutputFolder());
+        launch();
+    }
+
+    private static void LaunchViewer()
+    {
+        string shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            "AC Telemetry Viewer.lnk");
+        if (File.Exists(shortcut)) Process.Start(new ProcessStartInfo(shortcut) { UseShellExecute = true });
+        else Program.OpenViewer();
+    }
+
+    internal string EncodedContext()
+    {
+        return Convert.ToBase64String(Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(context)));
+    }
+
+    private void EditContext()
+    {
+        using (var form = new Form { Text = "Optional context for upcoming runs", Font = Font,
+            StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(492, 316),
+            FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false })
+        {
+            var fields = new Dictionary<string, TextBox>();
+            var keys = new[] { "driver", "setup_id", "tires", "pressures", "weather", "note" };
+            var labels = new[] { "Driver", "Setup ID", "Tire set / compound", "Pressures (add units)", "Weather", "Short note" };
+            for (int i = 0; i < keys.Length; i++)
+            {
+                int top = 16 + i * 41;
+                var label = new Label { Text = labels[i], AutoSize = true, Location = new Point(12, top + 3) };
+                var input = new TextBox { MaxLength = i == 5 ? 160 : 60, AccessibleName = labels[i] };
+                input.SetBounds(178, top, 298, 30);
+                if (context.ContainsKey(keys[i])) input.Text = context[keys[i]];
+                fields.Add(keys[i], input);
+                form.Controls.AddRange(new Control[] { label, input });
+            }
+            var save = new Button { Text = "Apply", DialogResult = DialogResult.OK };
+            var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel };
+            save.SetBounds(264, 268, 100, 34);
+            cancel.SetBounds(376, 268, 100, 34);
+            form.Controls.AddRange(new Control[] { save, cancel });
+            form.AcceptButton = save;
+            form.CancelButton = cancel;
+            if (form.ShowDialog(this) != DialogResult.OK) return;
+            context.Clear();
+            foreach (var item in fields)
+                if (item.Value.Text.Trim().Length != 0) context[item.Key] = item.Value.Text.Trim();
+            editContext.Text = context.Count == 0 ? "Run context" : "Edit context (" + context.Count + ")";
+        }
     }
 
     private void SyncOverlay()
@@ -120,6 +199,7 @@ internal sealed class DirectWindow : RecorderFrame
         var config = new { game = game.Text.Trim(), recordings_dir = destination,
             hotkey = hotkey.Preference, overlay = showOverlay.Checked ? "on" : "off" };
         File.WriteAllText(preferences, new JavaScriptSerializer().Serialize(config));
+        lastFolder = destination;
     }
 
     protected override void Dispose(bool disposing)
@@ -132,7 +212,7 @@ internal sealed class DirectWindow : RecorderFrame
     {
         var bar = new Panel { Dock = DockStyle.Top, Height = 60, BackColor = RecorderTheme.Toolbar, TabIndex = 0 };
         var actions = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false };
-        foreach (var button in new[] { toggle, open })
+        foreach (var button in new[] { toggle, open, openViewer, editContext })
         {
             button.Margin = new Padding(5, 0, 5, 0);
             actions.Controls.Add(button);
@@ -238,6 +318,9 @@ internal sealed class DirectWindow : RecorderFrame
         game.ForeColor = output.ForeColor = active ? RecorderTheme.Secondary : Color.White;
         foreach (Control control in options.Controls)
             if (control is RecorderButton && control != clear) control.Enabled = !active;
+        hotkey.LockEditing(active);
+        clear.Enabled = !active && hotkey.Preference.Length != 0;
+        editContext.Enabled = !active;
         this.active = active;
         stopping = false;
         toggle.SetCaptureState(active, false);
@@ -297,7 +380,8 @@ internal sealed class DirectWindow : RecorderFrame
             {
                 var item = Program.Paths(line);
                 string text = item["text"];
-                if (item["event"] == "review")
+                if (item["event"] == "unsaved") unsaved = text;
+                else if (item["event"] == "review")
                 {
                     review.Add(text);
                 }
@@ -349,7 +433,8 @@ internal sealed class DirectWindow : RecorderFrame
             runs = 0;
             count.Text = "0";
             lastTime.Text = "\u2014";
-            process = Program.Backend(Receive, Receive, root, destination);
+            unsaved = null;
+            process = Program.Backend(Receive, Receive, root, destination, EncodedContext());
             SetRecording(true);
             live.Start();
             await Task.Run(() => process.WaitForExit());
@@ -370,7 +455,7 @@ internal sealed class DirectWindow : RecorderFrame
         }
     }
 
-    private void RequestStop()
+    private async void RequestStop()
     {
         if (stopping || process == null) return;
         stopping = true;
@@ -378,17 +463,62 @@ internal sealed class DirectWindow : RecorderFrame
         status.Text = "Stopping and finishing pending saves...";
         SyncOverlay();
         live.Stop();
-        try { process.StandardInput.Close(); }
+        var child = process;
+        try
+        {
+            child.StandardInput.BaseStream.WriteByte(1);
+            child.StandardInput.BaseStream.Flush();
+        }
         catch (IOException error) { Note(error.Message); }
+        // Even a disk operation stuck inside the OS must leave the driver a choice.
+        while (process == child)
+        {
+            await Task.Delay(4000);
+            if (process != child || child.HasExited) return;
+            string pending = unsaved ?? "The current run and queued saves have not been confirmed.";
+            var choice = MessageBox.Show(this, pending + "\n\nForce exit? Unsaved data in memory will be lost." +
+                "\nChoose No to keep waiting. Staged files remain on disk.", "Pending recordings",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (process != child || choice != DialogResult.Yes) continue;
+            try
+            {
+                child.StandardInput.Close();
+                await Task.Delay(2600);
+                if (process == child && !child.HasExited) child.Kill();
+                return;
+            }
+            catch (Exception error) { Note(error.Message); }
+        }
+    }
+
+    private async void WaitForReview()
+    {
+        if (watchingReview) return;
+        watchingReview = true;
+        while (!IsDisposed && review.Busy)
+        {
+            await Task.Delay(4000);
+            if (IsDisposed || !review.Busy) return;
+            if (MessageBox.Show(this, "An interrupted run is still being exported. Force exit?\n" +
+                "Choose No to keep waiting. An unfinished export keeps its local review file.",
+                "Pending review", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+            {
+                leaveReview = true;
+                if (!IsDisposed) Close();
+                return;
+            }
+        }
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (process != null || review.Busy)
+        if (process != null || (review.Busy && !leaveReview))
         {
             e.Cancel = true;
             closing = true;
-            RequestStop();
+            if (process != null) RequestStop();
+            else WaitForReview();
         }
         base.OnFormClosing(e);
     }

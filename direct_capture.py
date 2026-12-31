@@ -1,4 +1,5 @@
 """State machine for completed AC Practice laps and profiled gate-to-gate runs."""
+from bisect import bisect_left
 from dataclasses import dataclass
 from math import dist
 import uuid
@@ -10,6 +11,15 @@ LIVE, PRACTICE = 2, 0
 MAX_ROWS = 240_000
 FINISH_WINDOW_NS = 1_000_000_000
 FINISH_APPROACH_M = 5.0
+REVERSE_LIMIT_M = 3.0
+
+
+def jump_limit(previous, current):
+    # One metre for asynchronous position/physics updates. Allow acceleration
+    # and speed error, but cap even an implausible speed reading at 396 km/h.
+    dt = (current.tick_ns - previous.tick_ns) / 1e9
+    speed = max(previous.speed, current.speed) / 3.6
+    return 1.0 + min(110.0, 1.25 * speed + 3.0) * dt
 
 
 @dataclass(frozen=True)
@@ -86,10 +96,12 @@ class Drive:
     route: Route | None
     start_ns: int
     finish_ns: int
+    context: dict | None = None
 
 
 class Capture:
-    def __init__(self, tracks, *, on_incomplete=None):
+    def __init__(self, tracks, *, on_incomplete=None, context=None):
+        self.context = context
         self.tracks = tracks
         self.on_incomplete = on_incomplete
         self.rows = []
@@ -102,6 +114,9 @@ class Capture:
         self.status = status
         self.number = 0
         self.route = None
+        self.last_lap = self.best_lap = None
+        self.best_trace = []
+        self.health = None
 
     def interrupt(self, reason):
         # Give the writer the old list. It must never see a list still being appended to.
@@ -117,6 +132,8 @@ class Capture:
         self.start_ns = None
         self.progress = 0
         self.next_eighth = 0
+        self.reverse_m = 0.0
+        self.delta = None
 
     def connect(self, frame):
         self.route = Route.installed(self.tracks, frame.track, frame.layout)
@@ -137,12 +154,16 @@ class Capture:
                      or frame.physics_id < prev.physics_id or frame.tick_ns - prev.tick_ns > 750_000_000):
             gap = frame.tick_ns - prev.tick_ns > 750_000_000
             self.reset('Session changed', 'Telemetry stopped updating.' if gap else 'Session restarted or changed.')
+            if gap:
+                self.health = 'Dropped samples'
             prev = None
         if not prev:
             self.connect(frame)
             return None
         if frame.graphics_id == prev.graphics_id or frame.physics_id == prev.physics_id:
             return None
+        if frame.tick_ns - prev.tick_ns > 100_000_000:
+            self.health = 'Dropped samples'
         self.previous = frame
         if frame.in_pit:
             self.interrupt('Car returned to the pits.')
@@ -150,7 +171,7 @@ class Capture:
             return None
         if (frame.laps < 0 or frame.tick_ns <= prev.tick_ns
                 or dist((prev.x, prev.y, prev.z), (frame.x, frame.y, frame.z)) >
-                4 + 165 * (frame.tick_ns - prev.tick_ns) / 1e9):
+                jump_limit(prev, frame)):
             self.interrupt('Car position jumped.' if frame.laps >= 0 and frame.tick_ns > prev.tick_ns
                            else 'Lap timing became invalid.')
             self.status = 'Waiting for a clean start outside the pits'
@@ -162,9 +183,17 @@ class Capture:
             return self.gated(prev, frame)
         return self.circuit(prev, frame)
 
-    def advance(self, fraction):
+    def advance(self, fraction, elapsed=0.0, previous=None):
         eighth = min(7, int(fraction * 8))
-        if eighth > self.next_eighth or fraction < self.progress - .05:
+        length = self.route.course.scored_geometry_length if self.route else self.previous.spline_length
+        if length:
+            self.reverse_m = (self.progress - fraction) * length
+        elif previous and fraction < self.progress:
+            # A few native tracks omit spline length. Measure retreat in world metres.
+            self.reverse_m += dist((previous.x, previous.z), (self.previous.x, self.previous.z))
+        else:
+            self.reverse_m = 0.0
+        if eighth > self.next_eighth or self.reverse_m > REVERSE_LIMIT_M + 1e-6:
             self.interrupt('Part of the lap was skipped.' if eighth > self.next_eighth
                            else 'Car moved back along the track.')
             self.status = 'Waiting for a new start'
@@ -172,11 +201,31 @@ class Capture:
         if eighth == self.next_eighth:
             self.next_eighth += 1
         self.progress = max(fraction, self.progress)
+        self.delta = None
+        if self.best_trace:
+            i = bisect_left(self.best_trace, (fraction,))
+            if i < len(self.best_trace):
+                x, t = self.best_trace[i]
+                if x == fraction:
+                    self.delta = elapsed - t
+                elif i:
+                    x0, t0 = self.best_trace[i-1]
+                    self.delta = elapsed - (t0 + (fraction-x0) * (t-t0) / (x-x0))
         return True
 
     def complete(self, finish_ns):
         self.number += 1
-        drive = Drive(self.session_id, self.number, self.rows, self.route, self.start_ns, finish_ns)
+        drive = Drive(self.session_id, self.number, self.rows, self.route, self.start_ns, finish_ns, self.context)
+        self.last_lap = self.rows[-1].elapsed
+        if self.best_lap is None or self.last_lap < self.best_lap:
+            self.best_lap = self.last_lap
+            self.best_trace = []
+            for row in self.rows:
+                x = row.distance / self.route.course.length if self.route else row.sample.spline
+                if row is self.rows[-1]:
+                    x = 1.0  # Native finish packet is already at the start of the next lap.
+                if not self.best_trace or x > self.best_trace[-1][0]:
+                    self.best_trace.append((x, row.elapsed))
         self._clear_attempt()
         self.status = 'Completed. Saving recording...'
         return drive
@@ -209,7 +258,8 @@ class Capture:
                 finish if finish is not None else frame.tick_ns) > self.finish_deadline:
             self.reset('Finish gate not crossed after timing reset. Waiting for start.', 'Finish gate missed.')
             return None
-        if not self.advance(fraction):
+        elapsed = (frame.tick_ns - self.start_ns) / 1e9
+        if not self.advance(fraction, elapsed):
             return None
         self.status = 'Recording ' + route.label
         if self.finish_deadline is not None:
@@ -217,7 +267,6 @@ class Capture:
         if finish is not None and self.next_eighth == 8 and fraction >= .95:
             self.rows.append(Row(frame, (finish - self.start_ns) / 1e9, course.length))
             return self.complete(finish)
-        elapsed = (frame.tick_ns - self.start_ns) / 1e9
         self.rows.append(Row(frame, elapsed, round(fraction * course.length, 6)))
         return None
 
@@ -245,7 +294,7 @@ class Capture:
                 return completed
             self.start_ns = frame.tick_ns
             self.finish_seed = completed is not None
-        if self.advance(frame.spline):
+        if self.advance(frame.spline, frame.current_ms / 1000, prev):
             self.rows.append(Row(frame, frame.current_ms / 1000, None))
             self.status = 'Recording ' + frame.track + ' - native lap ' + str(frame.laps + 1)
         return completed

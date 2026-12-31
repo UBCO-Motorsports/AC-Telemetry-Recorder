@@ -55,7 +55,7 @@ class SharedMemory:
             return None
         for _ in range(3):
             graphics = self.read(MAP_NAMES[1], 264)
-            physics = self.read(MAP_NAMES[2], 32)
+            physics = self.read(MAP_NAMES[2], 364) or self.read(MAP_NAMES[2], 32)
             if not graphics or not physics:
                 return None
             if (self.read(MAP_NAMES[2], 4) == physics[:4]
@@ -92,6 +92,10 @@ class Sample:
     speed: float
     utc_ns: int
     tick_ns: int
+    tire_temp: float | None = None
+    brake_temp: float | None = None
+    suspension_load: float | None = None
+    spline_length: float | None = None
 
     @property
     def identity(self):
@@ -102,6 +106,13 @@ def decode(static, graphics, physics, utc_ns, tick_ns):
     def string(offset, size):
         return static[offset:offset + size].decode('utf-16-le').split('\0', 1)[0]
 
+    def wheel_mean(offset):
+        if len(physics) < offset + 16:
+            return None
+        values = struct.unpack_from('<4f', physics, offset)
+        return round(sum(values) / 4, 3) if all(map(math.isfinite, values)) else None
+
+    spline_length, = struct.unpack_from('<f', static, 520)
     graphics_id, state, session = struct.unpack_from('<iii', graphics)
     laps, current, last, pit = struct.unpack_from('<i4xii12xi', graphics, 132)
     spline, x, y, z = struct.unpack_from('<4f', graphics, 248)
@@ -114,4 +125,6 @@ def decode(static, graphics, physics, utc_ns, tick_ns):
         raise ValueError('Invalid AC telemetry. Check the game and shared memory versions.')
     return Sample(string(30, 30), string(0, 30), car, track, string(524, 66),
                   graphics_id, state, session, laps, current, last, pit, spline,
-                  x, y, z, physics_id, gas, brake, speed, utc_ns, tick_ns)
+                  x, y, z, physics_id, gas, brake, speed, utc_ns, tick_ns,
+                  wheel_mean(152), wheel_mean(348), wheel_mean(72),
+                  spline_length if math.isfinite(spline_length) and spline_length > 0 else None)

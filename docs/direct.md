@@ -5,10 +5,10 @@
 Use **AC-Telemetry-Recorder-Pilot.exe** on 64-bit Windows with Assetto Corsa in **Practice**. The pilot includes its own Python runtime. It does not install a game plugin or require Telemetry Tool, Java or a network connection. Close any other Recorder window first.
 
 1. Use **Browse** to choose your **Game folder** (the one containing `content\tracks`) and **Recordings** folder. Both Windows folder pickers support search and pasting a path. The first launch uses existing Recorder paths if available. Later choices are stored in `direct-settings.json` under `%LOCALAPPDATA%\UBCO Motorsports\Michigan Telemetry`.
-2. Click the teal **Start recording** button before the line. It turns red and changes to **Stop recording**. Check **Session activity** for the timing method. The Recorder selects it for the active track and layout each time it connects. Older manual timing preferences are ignored.
+2. Before starting, use **Run context** if you want to attach a driver, setup ID, tire set or compound, pressures with units, weather or a note. The values apply to upcoming attempts until edited or the window closes. Click the teal **Start recording** button before the line. It turns red and changes to **Stop recording**. Check **Session activity** for the timing method. The Recorder selects it for the active track and layout each time it connects. Older manual timing preferences are ignored.
 3. When you see **Ready – cross start line**, leave the pits and drive through the start. **Recording** means the timed attempt is underway. On a circuit, finish the out-lap and then drive a timed lap. Avoid pausing, resetting or returning to the pits during the attempt.
-4. Wait for **Saved** and the file path. **Open recordings** opens the folder. Keep each CSV alongside the matching JSON. Launch the Viewer separately and select that folder if needed.
-5. **Stop recording** ends the session and finishes queued saves. If a save is pending, restore folder access and start again with the same destination. If the local disk is full, free space and let the Recorder finish before closing Windows.
+4. Wait for **Saved** and the file path. **Open recordings** opens the folder. Keep each CSV alongside the matching JSON. **Open in Viewer** saves the active folder in the shared settings and opens **Run comparison**. A folder chosen in the Viewer also becomes the next Recorder destination.
+5. **Stop recording** ends the session and finishes queued saves. If a save is pending, restore folder access and start again with the same destination. If the local disk is full, free space and let the Recorder finish before closing Windows. If saving stalls, choose **No** to keep waiting or **Yes** to force exit. The prompt lists unsaved attempts when the backend responds. Force exit can lose data still in memory.
 
 | Installed course | Automatic timing |
 | --- | --- |
@@ -56,7 +56,7 @@ If a run ends early, the Recorder asks **Keep this run?** and explains why. Comm
 - **Discard** removes that pending attempt. Completed runs and previously kept files are unaffected.
 - Leaving the prompt unanswered keeps the run pending, even across a restart. The next attempt can start while you decide. If a save fails, restore access to the original folder and choose **Keep run** again.
 
-The Recorder stores pending decisions under `%LOCALAPPDATA%\UBCO Motorsports\Michigan Telemetry\direct-review`. Each `.review` file contains a JSON header followed by the original CSV. There is no automatic expiry. A stop before data collection starts has no samples to review. A power loss before the pending file is written can still lose an attempt.
+The Recorder stores pending decisions under `%LOCALAPPDATA%\UBCO Motorsports\Michigan Telemetry\direct-review`. Each `.review` file contains a JSON header followed by the original CSV. The review bar shows the total size. **Cleanup** lists each interrupted attempt with its size and reason. Select one and confirm to discard it. There is no automatic expiry. A stop before data collection starts has no samples to review. A power loss before the pending file is written can still lose an attempt.
 
 ## Adding an autocross course
 
@@ -95,7 +95,7 @@ python -m unittest -v
 
 The build prints the SHA-256 of the unsigned executable. Omitting `-Direct` builds the [original installer](../README.md). Use a different filename for that build.
 
-[Two sample pairs](../examples/) exercise the actual completion and export code. Run `python make_examples.py` to reproduce them. **Both are synthetic**. A straight test path represents Michigan 18 v0.1 and a circle represents Imola. Neither contains real track geometry, car performance or driver data. Keep these fixtures separate from driver recordings. The Viewer can plot the native lap by time. Missing distance and single-run warnings are expected.
+[Two sample pairs](../examples/) exercise the actual completion and export code. Run `python make_examples.py` to reproduce them. **Both are synthetic**. A straight test path represents Michigan 18 v0.1 and a circle represents Imola. Neither contains real track geometry, car performance or driver data. Keep these fixtures separate from driver recordings. Select the synthetic run manually. Compatible native AC laps compare by elapsed time.
 
 ### Evidence and remaining in-game checks
 
@@ -112,7 +112,7 @@ In the 2026-12-28 controller update, a desktop test with AC closed verified that
 - [ ] Stop mid-run, reset and start again. Confirm the recordings folder contains no partial or duplicate files. Temporarily make the destination unavailable after starting, restore it and verify a completed save recovers once.
 - [ ] Read, close and reopen the snapshot during a drive. Verify fresh timestamps, uninterrupted saving and the final stopped or stale state. Open both real pairs in the Viewer.
 - [ ] With the Recorder minimized, check the overlay in windowed and borderless Practice. Start before the line, check the change from Ready to Recording, then stop mid-run. Repeat with a hotkey and clear it afterward. Check steering focus, switch apps, return to the game and disable the overlay.
-- [ ] On the simulator, bind a spare wheel button. Record the wheel and driver version. Verify a single toggle per press, no response to steering or pedals, and the same binding after restart. Check that another controller's matching button number does nothing. Repeat with a single keyboard key while AC has focus.
+- [ ] On the simulator, bind a spare wheel button. Record the wheel and driver version. Verify a single toggle per press, no response to steering or pedals, and the same binding after restart. Check that another controller's matching button number does nothing. Before release, repeat with a keyboard-mapped wheel while AC has focus. Test both a real HID wheel and a keyboard-mapped wheel. Keep the binding active while editing controls are locked during recording.
 - [ ] Interrupt two test attempts. Verify the reasons, keep one and discard the other. Restart with an unanswered prompt and check that it returns. Confirm that completed laps alone appear in the Viewer.
 
 ## Data source and boundaries
@@ -121,12 +121,12 @@ In the 2026-12-28 controller update, a desktop test with AC closed verified that
 
 | Mapping under Local | Offsets and inputs | Interpretation |
 | --- | --- | --- |
-| acpmf_static | 0 smVersion, 30 acVersion, 68 carModel, 134 track, 524 trackConfiguration | Shared-memory and game versions, car, track and layout IDs. Empty layout means default. |
+| acpmf_static | 0 smVersion, 30 acVersion, 68 carModel, 134 track, 520 trackSPlineLength, 524 trackConfiguration | Shared-memory and game versions, car, track and layout IDs. Empty layout means default. |
 | acpmf_graphics | 0 packetId, 4 status, 8 session, 132 completedLaps, 140 iCurrentTime, 144 iLastTime, 160 isInPit | Packet counter, live = 2, Practice = 0, lap count, current and last lap in ms, pit flag |
 | acpmf_graphics | 248 normalizedCarPosition, 252 carCoordinates | Raw spline fraction and world X, Y, Z in metres |
-| acpmf_physics | 0 packetId, 4 gas, 8 brake, 28 speedKmh | Counter, two pedal fractions from 0 to 1, km/h |
+| acpmf_physics | 0 packetId, 4 gas, 8 brake, 28 speedKmh, 72 wheelLoad[4], 152 tyreCoreTemperature[4], 348 brakeTemp[4] | Counter, two pedal fractions from 0 to 1, km/h, N, °C, °C |
 
-The Recorder polls at up to 60 Hz. It rechecks both packet IDs and accepts advancing samples. Pages can update at different times. Do not assume simultaneous acquisition or a fixed sample interval. The session ID is a Recorder-generated UUID. Lost feeds, non-live states, changed identities, counter regressions and gaps over 750 ms break continuity. Pit entry, implausible position jumps, large reversals, skipped eighths and unexpected clock resets invalidate attempts. After all eight divisions, a native clock reset or lap increment within the last 5 m of the profiled reference line allows up to one second for a forward finish crossing. A second timing change cannot extend the window. The gate crossing still determines the time. Attempts are limited to 240,000 rows. These are capture checks, not track-limit rulings.
+The Recorder polls at up to 60 Hz. It rechecks both packet IDs and accepts advancing samples. Pages can update at different times. Do not assume simultaneous acquisition or a fixed sample interval. The session ID is a Recorder-generated UUID. Lost feeds, non-live states, changed identities, counter regressions and gaps over 750 ms break continuity. Pit entry, implausible position jumps, large reversals, skipped eighths and unexpected clock resets invalidate attempts. After all eight divisions, a native clock reset or lap increment within the last 5 m of the profiled reference line allows up to one second for a forward finish crossing. A second timing change cannot extend the window. The gate crossing still determines the time. Attempts are limited to 240,000 rows. Only the scored part of the AI line participates in projection. The reversal limit is 3 m. The jump allowance in metres is 1 + min(110, 1.25 × v + 3) × dt, using the higher adjacent speed v in m/s and interval dt in seconds. These are software guards pending real-run checks.
 
 - **Gate timing** uses [the installed profile reader](../michigan_position.py) for the active track and layout. It checks IDs, schema, AI line and timing model hashes. No bundled fallback is used. Forward crossings of both finite X/Z gates bound the run. Interpolate the crossing times between adjacent monotonic samples. Project X/Z onto the nearest AI segment, clip progress between the gates and scale it to the profile's reported length. On Michigan 18, course 1 uses 1,137.918 m for v0.1. Course 2 uses 1,124.772 m for v0.2. The return loop is excluded. Gate timing measures real elapsed time at normal game speed.
 - **Native** requires a start within the first second and 5% of the lap, ordered progress through all eight divisions, a wrap from the last 5% to the first 5%, one added lap and a positive last-lap time consistent with the preceding clock. The finish row uses AC's last-lap time. That packet can also start the next lap. No metric distance is inferred from a normalized spline.
@@ -139,15 +139,20 @@ The Recorder polls at up to 60 Hz. It rechecks both packet IDs and accepts advan
 | --- | --- |
 | utc_ns, tick_ns | Recorder Unix UTC and monotonic clock readings in ns at acquisition. Treat large integers as 64-bit values. |
 | graphics_id, physics_id, status, session_type, in_pit | Raw AC counters and flags |
+| tire_temp, brake_temp, suspension_load | Four-wheel means of tire core temperature (°C), brake temperature (°C) and wheel load (N). Wheel load is a proxy for suspension load. It does not measure spring force. Missing values are blank. |
 | current_ms, last_ms, completed_laps, spline_raw | Raw clocks, counter and normalized position |
 | speed_kmh, x_m, y_m, z_m, gas_raw, brake_raw | Raw speed, world position and pedal inputs |
 | throttle_pct, brake_pct | Raw fractions multiplied by 100 |
 | elapsed_s, distance_m | Seconds from the selected timing basis and corrected metres, blank for native distance. Gate-timed endpoint values represent the crossings. Raw columns retain the first observed sample at or after each crossing. |
 
+Optional `context` keys are `driver`, `setup_id`, `tires`, `pressures`, `weather` and `note`. Empty context is omitted. `channel_units` and `channel_source` describe the additional dynamics data.
+
 JSON uses `format = ac-standalone`, `schema_version = 1`, `completed = true`, `synthetic`, `csv`, `csv_sha256`, `sample_count` and `saved_at_utc` (UTC at staging). Identity fields include game and shared-memory versions, track and layout IDs, car, session type and ID, run number and native lap number. `lap_time_s` and `lap_boundaries_s` describe the relative time interval. `boundary_ticks_ns` gives interpolated gate ticks or the first and last acquisition ticks for native laps. `timing_basis` and `course_source` identify the method. Unavailable release, course version, profile token, length, direction and lap number are null. See the [Michigan](../examples/synthetic-michigan18.json) and [native](../examples/synthetic-imola.json) sidecars.
 
 ## Read-only live samples
 
-While armed, the pilot replaces `%LOCALAPPDATA%\UBCO Motorsports\Michigan Telemetry\direct-live.json` at up to 10 Hz. Clients should open, read and close it on each poll. There is no command channel. A separate worker keeps only the newest snapshot and skips locked writes. Capture and completed saves never wait for a Viewer response.
+While armed, the pilot replaces `%LOCALAPPDATA%\UBCO Motorsports\Michigan Telemetry\direct-live.json` on state or health changes, at up to 10 Hz during a run, and once per second when idle values are unchanged. Clients should open, read and close it on each poll. There is no command channel. A separate worker keeps only the newest snapshot and skips locked writes. Capture and completed saves never wait for a Viewer response.
 
 Each JSON snapshot contains `schema_version` (1), `state` (disconnected, waiting, ready, recording or stopped), `utc_ns` (publication request), nullable `session_id` and nullable `sample`. The sample uses the [Sample fields](../ac_memory.py) with the raw page values and acquisition clocks above. In particular, `speed` is km/h, `gas` and `brake` are fractions, `spline` is normalized, and `x/y/z` are metres. Only use advancing packets in ready or recording states. Treat missing, unreadable or stale snapshots (over one second old) as unavailable and retry. A locked file or abrupt shutdown may prevent a final stopped snapshot.
+
+The overlay and Viewer read optional `last_lap_s`, `best_lap_s`, `live_delta_s` and `health`. The delta is elapsed time minus the session best at matching gate-course progress or native spline position. Positive means slower. Dashes indicate no matching best yet. Unstable reads and gaps over 100 ms trigger a dropped-samples warning. A profile error prevents capture until the check succeeds.
